@@ -117,6 +117,44 @@ next = () => json(200, { data: { catalogo: null },
 await assert.rejects(api.getCatalogo(), e => e.status === 503 && e.codigo === 'DEPENDENCY_UNAVAILABLE'
   && Boolean(e.requestId));
 
+store.set(api.TOKEN_KEY, 't4');
+next = () => json(200, { data: { misPedidos: { items: [
+  { id: '2', estado: 'pendiente', creadoEn: 'x', total: 10480, pago: null },
+  { id: '1', estado: 'pagado', creadoEn: 'x', total: 7480, pago: { estado: 'aprobado', monto: 7480 } },
+] } } });
+let mis = await api.getMisPedidos();
+assert.equal(mis.incompleto, false);
+assert.equal(mis.pedidos[0].pagoNoDisponible, false);
+assert.equal(mis.pedidos[1].pago.estado, 'aprobado');
+assert.equal(calls.at(-1).opts.headers.Authorization, 'Bearer t4');
+
+next = () => json(200, { data: { misPedidos: { items: [
+  { id: '2', estado: 'pendiente', creadoEn: 'x', total: 10480, pago: null },
+  { id: '1', estado: 'pagado', creadoEn: 'x', total: 7480, pago: null },
+] } }, errors: [{ message: 'no disponible', path: ['misPedidos', 'items', 1, 'pago'],
+  extensions: { code: 'DEPENDENCY_UNAVAILABLE' } }] });
+mis = await api.getMisPedidos();
+assert.equal(mis.incompleto, true);
+assert.equal(mis.pedidos[0].pagoNoDisponible, false);
+assert.equal(mis.pedidos[1].pagoNoDisponible, true);
+assert.equal(mis.requestId, calls.at(-1).opts.headers['X-Request-ID']);
+
+next = () => json(200, { data: { pedido: null }, errors: [{ message: 'Recurso no disponible',
+  path: ['pedido'], extensions: { code: 'NOT_FOUND' } }] });
+await assert.rejects(api.getPedidoDetalle(99), e => e.status === 404 && e.codigo === 'NOT_FOUND');
+assert.deepEqual(JSON.parse(calls.at(-1).opts.body).variables, { id: '99' });
+assert.equal(store.get(api.TOKEN_KEY), 't4');
+
+next = () => json(200, { data: { pedido: { id: '1', pago: null, comprobante: { numero: 'FE-1' }, lineas: [] } },
+  errors: [{ message: 'no disponible', path: ['pedido', 'pago'], extensions: { code: 'DEPENDENCY_UNAVAILABLE' } }] });
+const detalle = await api.getPedidoDetalle('1');
+assert.deepEqual(detalle.faltantes, ['pago']);
+assert.equal(detalle.pedido.comprobante.numero, 'FE-1');
+
+next = () => json(200, { data: null, errors: [{ message: 'Sesión requerida', extensions: { code: 'UNAUTHENTICATED' } }] });
+await assert.rejects(api.getMisPedidos(), e => e.status === 401);
+assert.equal(store.has(api.TOKEN_KEY), false);
+
 const antes = calls.length;
 assert.ok((await api.getProductos()).length > 0);
 await assert.rejects(api.crearOrden({}), /Demo estática/);

@@ -73,8 +73,18 @@
         </dl>
       </div>
 
+      <div id="detalle-pedido" class="border rounded-3 p-3 p-md-4 mb-4" hidden>
+        <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+          <h2 id="detalle-titulo" class="h6 text-body-secondary mb-0">Detalle del pedido</h2>
+          <a href="cuenta.html" class="btn btn-sm btn-outline-secondary">Volver a mis pedidos</a>
+        </div>
+        <div id="detalle-alert"></div>
+        <div id="detalle-contenido"></div>
+      </div>
+
       <div class="border rounded-3 p-3 p-md-4 mb-4">
         <h2 class="h6 text-body-secondary mb-3">Mis pedidos</h2>
+        <div id="pedidos-alert"></div>
         <button id="actualizar-pedidos" type="button" class="btn btn-outline-secondary mb-3">Actualizar</button>
         <div class="table-responsive">
           <table class="table table-sm align-middle mb-0">
@@ -83,13 +93,14 @@
                 <th>N°</th>
                 <th>Fecha</th>
                 <th>Estado</th>
+                <th>Pago</th>
                 <th class="text-end">Total</th>
                 <th>Motivo de anulación</th>
                 <th></th>
               </tr>
             </thead>
             <tbody id="mis-ordenes">
-              <tr><td colspan="6" class="text-body-secondary">Aún no tienes pedidos.</td></tr>
+              <tr><td colspan="7" class="text-body-secondary">Cargando pedidos…</td></tr>
             </tbody>
           </table>
         </div>

@@ -49,18 +49,43 @@ async function request(path, options = {}, { lectura = !options.method || option
   }
 }
 
-const CODIGO_A_STATUS = { UNAUTHENTICATED: 401, FORBIDDEN: 403, TIMEOUT: 504, DEPENDENCY_UNAVAILABLE: 503 };
-async function graphql(query, variables = {}) {
+const CODIGO_A_STATUS = { UNAUTHENTICATED: 401, FORBIDDEN: 403, NOT_FOUND: 404, TIMEOUT: 504, DEPENDENCY_UNAVAILABLE: 503 };
+
+function errorGraphql(errors, requestId) {
+  const issue = errors.find(e => e.extensions?.code === 'UNAUTHENTICATED') || errors[0];
+  const codigo = issue.extensions?.code || 'FIELD_ERROR';
+  if (codigo === 'UNAUTHENTICATED') sessionStorage.removeItem(TOKEN_KEY);
+  return new ApiError({ status: CODIGO_A_STATUS[codigo] || 400, codigo, mensaje: issue.message, requestId });
+}
+
+async function enviarGraphql(query, variables) {
   const requestId = crypto.randomUUID();
   const result = await request('/graphql', { method: 'POST', body: JSON.stringify({ query, variables }) }, { lectura: true, requestId });
-  if (result.errors?.length) {
-    const issue = result.errors.find(e => e.extensions?.code === 'UNAUTHENTICATED') || result.errors[0];
-    const codigo = issue.extensions?.code || 'FIELD_ERROR';
-    if (codigo === 'UNAUTHENTICATED') sessionStorage.removeItem(TOKEN_KEY);
-    throw new ApiError({ status: CODIGO_A_STATUS[codigo] || 400, codigo, mensaje: issue.message, requestId });
-  }
-  return result.data;
+  return { data: result.data ?? null, errores: result.errors ?? [], requestId };
 }
+
+// Todo o nada: cualquier error rechaza la operación.
+async function graphql(query, variables = {}) {
+  const { data, errores, requestId } = await enviarGraphql(query, variables);
+  if (errores.length) throw errorGraphql(errores, requestId);
+  return data;
+}
+
+// Admite datos parciales: solo rechaza si falta la raíz pedida o si la sesión no es válida.
+// Devuelve los errores de campo para que la pantalla avise qué parte no está disponible.
+async function graphqlParcial(query, variables, raiz) {
+  const { data, errores, requestId } = await enviarGraphql(query, variables);
+  const sinSesion = errores.some(e => e.extensions?.code === 'UNAUTHENTICATED');
+  if (sinSesion || data?.[raiz] == null) {
+    if (errores.length) throw errorGraphql(errores, requestId);
+    return { valor: null, errores, requestId };
+  }
+  return { valor: data[raiz], errores, requestId };
+}
+
+// true si algún error apunta exactamente a esta ruta (por ejemplo misPedidos.items.0.pago).
+const errorEn = (errores, ruta) => errores.some(e =>
+  Array.isArray(e.path) && e.path.length === ruta.length && e.path.every((parte, i) => parte === ruta[i]));
 
 const copia = value => structuredClone(value);
 const cliente = {
@@ -103,6 +128,38 @@ export async function getCatalogo() {
     productos: catalogo.productos.items.map(aItemCatalogo),
     combos: catalogo.combos.items.map(aItemCatalogo),
   };
+}
+
+// Mis pedidos (G01): orders entrega el pedido y payments el estado de pago.
+// pago null sin error = sin intento de pago; pago null con error = dato no disponible.
+const MIS_PEDIDOS = `query MisPedidos {
+  misPedidos(limite: 50) { items { id estado creadoEn total pago { estado monto } } }
+}`;
+export async function getMisPedidos() {
+  const { valor, errores, requestId } = await graphqlParcial(MIS_PEDIDOS, {}, 'misPedidos');
+  const pedidos = (valor?.items ?? []).map((p, i) => ({
+    ...p,
+    pagoNoDisponible: p.pago === null && errorEn(errores, ['misPedidos', 'items', i, 'pago']),
+  }));
+  return { pedidos, incompleto: errores.length > 0, requestId };
+}
+
+// Detalle de un pedido (G02). Un pedido ajeno o inexistente responde NOT_FOUND (404).
+const PEDIDO = `query Pedido($id: ID!) {
+  pedido(id: $id) {
+    id estado creadoEn pagadoEn venceEn subtotal descuento costoEnvio total
+    direccion { calle numero departamento comuna }
+    lineas { tipo nombre cantidad precioUnitario subtotal }
+    pago { estado monto }
+    comprobante { numero }
+    historial { items { estado fecha } }
+  }
+}`;
+export async function getPedidoDetalle(id) {
+  const { valor, errores, requestId } = await graphqlParcial(PEDIDO, { id: String(id) }, 'pedido');
+  const faltantes = ['pago', 'comprobante', 'historial', 'lineas']
+    .filter(campo => errores.some(e => Array.isArray(e.path) && e.path[0] === 'pedido' && e.path[1] === campo));
+  return { pedido: valor, faltantes, requestId };
 }
 
 // Datos locales que todavía usa panel.html (F07 fuera de la integración de esta versión).

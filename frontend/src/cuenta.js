@@ -1,22 +1,50 @@
-import { getPedidos, cancelarPedido, iniciarPago } from './api.js';
+import { getMisPedidos, getPedidoDetalle, cancelarPedido, iniciarPago } from './api.js';
+import { formatearPrecio } from './formato.js';
 import { alerta, cerrarSesion, irAAcceso, mensajeError, mostrarMotivo, requerirSesion } from './sesion.js';
 
 const $ = (id) => document.getElementById(id);
+const fecha = (iso) => (iso ? new Date(iso).toLocaleString('es-CL') : '—');
+const ESTADO_PAGO = { aprobado: 'Aprobado', rechazado: 'Rechazado', pendiente: 'Pendiente' };
 
 $('btn-logout').addEventListener('click', cerrarSesion);
 
+function textoPago(p) {
+  if (p.pago) return ESTADO_PAGO[p.pago.estado] ?? p.pago.estado;
+  return p.pagoNoDisponible ? 'No disponible' : 'Sin pago';
+}
+
+function celda(texto, clase) {
+  const td = document.createElement('td');
+  td.textContent = texto;
+  if (clase) td.className = clase;
+  return td;
+}
+
 async function cargarPedidos() {
-  const pedidos = await getPedidos('cliente');
+  const { pedidos, incompleto, requestId } = await getMisPedidos();
+  // Si payments no respondió, se avisa en vez de mostrar «Sin pago».
+  if (incompleto) {
+    alerta('pedidos-alert', 'warning',
+      `El estado de pago de algunos pedidos no está disponible en este momento. Código de seguimiento: ${requestId}`);
+  } else {
+    $('pedidos-alert').replaceChildren();
+    $('pedidos-alert').className = '';
+  }
   const filas = pedidos.map(p => {
     const tr = document.createElement('tr');
-    for (const texto of [p.id, new Date(p.creadoEn).toLocaleString('es-CL'), p.estado,
-      new Intl.NumberFormat('es-CL', { style: 'currency', currency: 'CLP' }).format(p.total)]) {
-      const td = document.createElement('td');
-      td.textContent = texto;
-      tr.append(td);
-    }
+    tr.dataset.pedido = p.id;
+    tr.append(
+      celda(p.id), celda(fecha(p.creadoEn)), celda(p.estado),
+      celda(textoPago(p), p.pagoNoDisponible ? 'text-warning-emphasis' : ''),
+      celda(p.total == null ? '—' : formatearPrecio(p.total), 'text-end'),
+    );
     const motivo = document.createElement('td');
     const acciones = document.createElement('td');
+    const ver = document.createElement('a');
+    ver.className = 'btn btn-sm btn-outline-secondary me-2';
+    ver.href = `cuenta.html?pedido=${encodeURIComponent(p.id)}`;
+    ver.textContent = 'Ver detalle';
+    acciones.append(ver);
     if (p.estado === 'pendiente') {
       const input = document.createElement('input');
       input.className = 'form-control form-control-sm';
@@ -62,7 +90,7 @@ async function cargarPedidos() {
   if (!filas.length) {
     const tr = document.createElement('tr');
     const td = document.createElement('td');
-    td.colSpan = 6;
+    td.colSpan = 7;
     td.textContent = 'Aún no tienes pedidos.';
     tr.append(td);
     filas.push(tr);
@@ -76,6 +104,73 @@ $('actualizar-pedidos').addEventListener('click', async () => {
   }
 });
 
+function fila(dl, termino, valor) {
+  const dt = document.createElement('dt');
+  dt.className = 'col-sm-4 fw-normal text-body-secondary';
+  dt.textContent = termino;
+  const dd = document.createElement('dd');
+  dd.className = 'col-sm-8';
+  dd.textContent = valor;
+  dl.append(dt, dd);
+}
+
+function tablaLineas(lineas) {
+  const tabla = document.createElement('table');
+  tabla.className = 'table table-sm mb-3';
+  tabla.innerHTML = '<thead><tr><th>Producto</th><th class="text-end">Cantidad</th><th class="text-end">Precio</th><th class="text-end">Subtotal</th></tr></thead><tbody></tbody>';
+  for (const l of lineas) {
+    const tr = document.createElement('tr');
+    tr.append(
+      celda(l.nombre), celda(String(l.cantidad), 'text-end'),
+      celda(l.precioUnitario == null ? '—' : formatearPrecio(l.precioUnitario), 'text-end'),
+      celda(l.subtotal == null ? '—' : formatearPrecio(l.subtotal), 'text-end'),
+    );
+    tabla.tBodies[0].append(tr);
+  }
+  const envoltorio = document.createElement('div');
+  envoltorio.className = 'table-responsive';
+  envoltorio.append(tabla);
+  return envoltorio;
+}
+
+async function cargarDetalle(id) {
+  $('detalle-pedido').hidden = false;
+  $('detalle-titulo').textContent = `Detalle del pedido N° ${id}`;
+  $('detalle-contenido').textContent = 'Cargando detalle…';
+  try {
+    const { pedido, faltantes, requestId } = await getPedidoDetalle(id);
+    const contenido = $('detalle-contenido');
+    contenido.replaceChildren();
+    if (faltantes.length) {
+      alerta('detalle-alert', 'warning',
+        `Parte del detalle no está disponible en este momento (${faltantes.join(', ')}). Código de seguimiento: ${requestId}`);
+    }
+    const dl = document.createElement('dl');
+    dl.className = 'row mb-3';
+    const d = pedido.direccion;
+    fila(dl, 'Estado', pedido.estado);
+    fila(dl, 'Creado', fecha(pedido.creadoEn));
+    fila(dl, 'Pagado', fecha(pedido.pagadoEn));
+    fila(dl, 'Pago', pedido.pago ? (ESTADO_PAGO[pedido.pago.estado] ?? pedido.pago.estado)
+      : (faltantes.includes('pago') ? 'No disponible' : 'Sin pago'));
+    fila(dl, 'Comprobante', pedido.comprobante?.numero ?? (faltantes.includes('comprobante') ? 'No disponible' : '—'));
+    fila(dl, 'Dirección', d ? [`${d.calle} ${d.numero}`, d.departamento, d.comuna].filter(Boolean).join(', ') : '—');
+    fila(dl, 'Subtotal', pedido.subtotal == null ? '—' : formatearPrecio(pedido.subtotal));
+    fila(dl, 'Envío', pedido.costoEnvio == null ? '—' : formatearPrecio(pedido.costoEnvio));
+    fila(dl, 'Total', pedido.total == null ? '—' : formatearPrecio(pedido.total));
+    const historial = (pedido.historial?.items ?? []).map(e => `${e.estado} (${fecha(e.fecha)})`).join(' → ');
+    fila(dl, 'Historial', historial || '—');
+    contenido.append(dl, tablaLineas(pedido.lineas ?? []));
+  } catch (err) {
+    $('detalle-contenido').replaceChildren();
+    if (err.status === 401) return irAAcceso('expirada');
+    // Ajeno o inexistente: mismo mensaje, sin datos del pedido.
+    alerta('detalle-alert', 'danger', err.status === 404
+      ? `Pedido no encontrado. Código de seguimiento: ${err.requestId}`
+      : mensajeError(err));
+  }
+}
+
 mostrarMotivo('cuenta-alert');
 
 try {
@@ -86,7 +181,10 @@ try {
   $('dato-email').textContent = p.email;
   $('dato-telefono').textContent = p.telefono;
   $('dato-direccion').textContent = [p.direccion, p.comuna].filter(Boolean).join(', ');
+  const pedidoId = new URLSearchParams(location.search).get('pedido');
+  if (pedidoId) await cargarDetalle(pedidoId);
   await cargarPedidos();
 } catch (err) {
-  alerta('cuenta-alert', 'danger', mensajeError(err));
+  if (err.status === 401) irAAcceso('expirada');
+  else alerta('cuenta-alert', 'danger', mensajeError(err));
 }
