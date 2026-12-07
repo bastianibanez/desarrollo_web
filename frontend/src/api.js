@@ -1,4 +1,4 @@
-import { categorias, productos, combos } from './demo-datos.js';
+import { categorias, productos } from './demo-datos.js';
 import './demo.js';
 
 const base = import.meta.env?.VITE_API_URL || 'http://localhost:8000/api';
@@ -80,8 +80,33 @@ const pedidos = [
   { id: '1002', estado: 'enviado', total: 10480, creadoEn: '2026-11-08T13:00:00-03:00', pagadoEn: '2026-11-08T13:05:00-03:00', ventaId: '502', pago: { id: '702', estado: 'aprobado' } },
   { id: '1001', estado: 'entregado', total: 9980, creadoEn: '2026-11-07T12:00:00-03:00', pagadoEn: '2026-11-07T12:05:00-03:00', ventaId: '501', pago: { id: '701', estado: 'aprobado' } },
 ];
+// Catálogo real (G03). El contrato usa ID como texto, camelCase y categoría como objeto;
+// se adapta a la forma que ya usan las tarjetas y el carrito.
+const CATALOGO = `query Catalogo {
+  catalogo(limite: 50) {
+    productos { items { id nombre descripcion categoria { nombre } precio precioFinal disponible } }
+    combos { items { id nombre descripcion precio precioFinal disponible } }
+  }
+}`;
+const aItemCatalogo = item => ({
+  id: Number(item.id),
+  nombre: item.nombre,
+  descripcion: item.descripcion ?? '',
+  categoria: item.categoria?.nombre ?? null,
+  precio: item.precio,
+  precio_oferta: item.precioFinal < item.precio ? item.precioFinal : null,
+  disponible: item.disponible,
+});
+export async function getCatalogo() {
+  const { catalogo } = await graphql(CATALOGO);
+  return {
+    productos: catalogo.productos.items.map(aItemCatalogo),
+    combos: catalogo.combos.items.map(aItemCatalogo),
+  };
+}
+
+// Datos locales que todavía usa panel.html (F07 fuera de la integración de esta versión).
 export const getProductos = async () => copia(productos);
-export const getCombos = async () => copia(combos);
 export const getCategorias = async () => copia(categorias);
 export const getClientes = async () => [copia(cliente)];
 export const getUsuarios = async () => copia(usuarios);

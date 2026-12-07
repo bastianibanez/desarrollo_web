@@ -1,34 +1,49 @@
-import { getProductos, getCombos } from './api.js';
+import { getCatalogo } from './api.js';
 import { formatearPrecio } from './formato.js';
 import { agregarAlCarrito } from './carrito.js';
 import { imagenDeItem, imagenHero } from './imagenes.js';
+import { mensajeError } from './sesion.js';
 import './navbar.js';
 
 document.getElementById('hero-image').src = imagenHero();
 
-let combos = [], productos = [];
+const main = document.querySelector('main');
+const aviso = document.createElement('p');
+aviso.id = 'catalogo-estado';
+aviso.className = 'alert alert-info';
+aviso.setAttribute('role', 'status');
+aviso.textContent = 'Cargando catálogo…';
+main.prepend(aviso);
+main.setAttribute('aria-busy', 'true');
+
+let combos = [], productos = [], cargado = false;
 try {
   try {
-    [combos, productos] = await Promise.all([getCombos(), getProductos()]);
+    ({ combos, productos } = await getCatalogo());
   } catch (err) {
+    // Un token vencido se descarta en api.js; se reintenta como visitante.
     if (err.status !== 401) throw err;
-    [combos, productos] = await Promise.all([getCombos(), getProductos()]);
+    ({ combos, productos } = await getCatalogo());
   }
+  cargado = true;
+  aviso.remove();
 } catch (err) {
-  const aviso = document.createElement('p');
+  // No se muestran datos locales ni un catálogo vacío: el error queda a la vista.
   aviso.className = 'alert alert-danger';
   aviso.setAttribute('role', 'alert');
-  aviso.textContent = err.message;
-  document.querySelector('main').prepend(aviso);
+  aviso.textContent = `No se pudo cargar el catálogo. ${mensajeError(err)}`;
+} finally {
+  main.removeAttribute('aria-busy');
 }
 
 // row-cols-2 bajo 768px, row-cols-md-4 desde ahí: cada slide trae una fila completa
 const desktop = window.matchMedia('(min-width: 768px)');
 
 function renderCatalogo() {
+  if (!cargado) return;
   renderSeccion('combos', combos, 'combo');
   for (const seccion of ['bowls', 'bebestibles', 'snacks']) {
-    const items = productos.filter((p) => p.categoria.toLowerCase() === seccion);
+    const items = productos.filter((p) => p.categoria?.toLowerCase() === seccion);
     renderSeccion(seccion, items, 'producto');
   }
 }
@@ -41,6 +56,13 @@ function renderSeccion(seccion, items, tipo) {
   const inner = carousel.querySelector('.carousel-inner');
   const porSlide = desktop.matches ? 4 : 2;
   inner.replaceChildren();
+  if (!items.length) {
+    const vacio = document.createElement('p');
+    vacio.className = 'text-body-secondary';
+    vacio.textContent = 'No hay productos en esta sección.';
+    inner.append(vacio);
+    return;
+  }
 
   for (let i = 0; i < items.length; i += porSlide) {
     const slide = document.createElement('div');

@@ -94,6 +94,29 @@ next = () => json(200, { errors: [{ message: 'Plazo de consulta agotado', extens
 await assert.rejects(api.obtenerPerfil(), e => e.status === 504
   && e.requestId === calls.at(-1).opts.headers['X-Request-ID']);
 
+store.delete(api.TOKEN_KEY);
+next = () => json(200, { data: { catalogo: {
+  productos: { items: [
+    { id: '3', nombre: 'Bowl', descripcion: null, categoria: { nombre: 'Bowls' }, precio: 7000, precioFinal: 5500, disponible: true },
+    { id: '21', nombre: 'Límite', descripcion: 'x', categoria: { nombre: 'Snacks' }, precio: 1990, precioFinal: 1990, disponible: false },
+  ] },
+  combos: { items: [{ id: '1', nombre: 'Combo', descripcion: 'c', precio: 8490, precioFinal: 8490, disponible: true }] },
+} } });
+const catalogo = await api.getCatalogo();
+assert.equal(calls.at(-1).url, 'http://localhost:8000/api/graphql');
+assert.equal(calls.at(-1).opts.headers.Authorization, undefined);
+assert.deepEqual(catalogo.productos[0], { id: 3, nombre: 'Bowl', descripcion: '', categoria: 'Bowls',
+  precio: 7000, precio_oferta: 5500, disponible: true });
+assert.equal(catalogo.productos[1].precio_oferta, null);
+assert.equal(catalogo.productos[1].disponible, false);
+assert.equal(catalogo.combos[0].id, 1);
+assert.equal(catalogo.combos[0].categoria, null);
+
+next = () => json(200, { data: { catalogo: null },
+  errors: [{ message: 'inventory no disponible', extensions: { code: 'DEPENDENCY_UNAVAILABLE' } }] });
+await assert.rejects(api.getCatalogo(), e => e.status === 503 && e.codigo === 'DEPENDENCY_UNAVAILABLE'
+  && Boolean(e.requestId));
+
 const antes = calls.length;
 assert.ok((await api.getProductos()).length > 0);
 await assert.rejects(api.crearOrden({}), /Demo estática/);

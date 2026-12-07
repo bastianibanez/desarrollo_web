@@ -1,6 +1,6 @@
-const KEY = 'fitexpress-demo-carrito';
-const inicial = [{ tipo: 'producto', id: 1, nombre: 'Bowl Quinoa', descripcion: 'Quinoa, palta, garbanzos y salsa de yogurt', precio: 5490, cantidad: 1 }];
-export const leerCarrito = () => JSON.parse(localStorage.getItem(KEY)) ?? structuredClone(inicial);
+// Clave nueva: los carritos de la demo estática traían un producto ficticio precargado.
+const KEY = 'fitexpress-carrito';
+export const leerCarrito = () => JSON.parse(localStorage.getItem(KEY)) ?? [];
 
 const guardar = (items) => localStorage.setItem(KEY, JSON.stringify(items));
 const buscar = (items, tipo, id) => items.find((i) => i.tipo === tipo && i.id === id);
