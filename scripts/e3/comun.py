@@ -3,6 +3,7 @@
 Solo usan la biblioteca estándar, para correr con cualquier Python 3.12 del host.
 """
 
+import hashlib
 import json
 import os
 import subprocess
@@ -62,7 +63,8 @@ def compose(*args, entrada=None, verificar=True):
         text=True,
     )
     if verificar and resultado.returncode != 0:
-        sys.exit(f"docker compose {' '.join(args)} falló:\n{resultado.stderr.strip()}")
+        comando = " ".join(args[:4]) + (" …" if len(args) > 4 else "")
+        sys.exit(f"docker compose {comando} falló:\n{resultado.stderr.strip()}")
     return resultado.stdout
 
 
@@ -80,10 +82,13 @@ def consultar_base(servicio, consulta, parametros=()):
 
 
 def http(
-    metodo, ruta, cuerpo=None, token=None, clave=None, base=GATEWAY
+    metodo, ruta, cuerpo=None, token=None, clave=None, base=GATEWAY, rid=None
 ) -> tuple[int, Any, dict]:
     """Llamada HTTP al gateway. Devuelve (estado, cuerpo JSON o texto, cabeceras)."""
-    cabeceras = {"Content-Type": "application/json", "X-Request-ID": str(uuid.uuid4())}
+    cabeceras = {
+        "Content-Type": "application/json",
+        "X-Request-ID": rid or str(uuid.uuid4()),
+    }
     if token:
         cabeceras["Authorization"] = f"Bearer {token}"
     if clave:
@@ -130,14 +135,49 @@ def commit_actual():
     ).stdout.strip()
     sucio = bool(
         subprocess.run(
-            ["git", "status", "--porcelain"],
+            [
+                "git",
+                "status",
+                "--porcelain",
+                "--",
+                "frontend",
+                "services",
+                "scripts",
+                "docker-compose.yml",
+            ],
             check=False,
             cwd=RAIZ,
             capture_output=True,
             text=True,
         ).stdout.strip()
     )
-    return {"commit": corto, "cambios_sin_commit": sucio}
+    return {
+        "commit": corto,
+        "cambios_de_codigo_sin_commit": sucio,
+        "huella_cambios_sha256": huella_cambios() if sucio else None,
+    }
+
+
+def huella_cambios():
+    rutas = ["frontend", "services", "scripts", "docker-compose.yml"]
+    diff = subprocess.run(
+        ["git", "diff", "HEAD", "--", *rutas],
+        check=False,
+        cwd=RAIZ,
+        capture_output=True,
+    ).stdout
+    nuevos = subprocess.run(
+        ["git", "ls-files", "--others", "--exclude-standard", "--", *rutas],
+        check=False,
+        cwd=RAIZ,
+        capture_output=True,
+        text=True,
+    ).stdout.split()
+    h = hashlib.sha256(diff)
+    for ruta in sorted(nuevos):
+        h.update(ruta.encode())
+        h.update((RAIZ / ruta).read_bytes())
+    return h.hexdigest()
 
 
 def contrasena():
