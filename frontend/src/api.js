@@ -199,6 +199,21 @@ const enviarConClave = (path, body, clave) =>
 export const getComunas = () => request('/comunas');
 export const registro = (datos, clave) => enviarConClave('/registro', datos, clave);
 export const verificarCorreo = (datos, clave) => enviarConClave('/clientes/verificar-correo', datos, clave);
+export const crearPedido = (datos, clave) => enviarConClave('/ordenes', datos, clave);
+export const iniciarPagoPedido = (ordenId, clave) => enviarConClave('/pagos', { orden_id: Number(ordenId) }, clave);
+export const consultarPago = id => request(`/pagos/${encodeURIComponent(id)}`);
+export const cancelarMiPedido = (ordenId, motivo, clave) =>
+  enviarConClave(`/ordenes/${encodeURIComponent(ordenId)}/cancelaciones`, { motivo }, clave);
+
+const RUTA_PAGO_SIMULADO = '/simulador/pagos/checkout/';
+export function urlPagoSimulado(checkoutUrl) {
+  if (typeof checkoutUrl !== 'string' || !checkoutUrl.startsWith(RUTA_PAGO_SIMULADO)
+    || checkoutUrl.length === RUTA_PAGO_SIMULADO.length || checkoutUrl.includes('..')) {
+    throw new ApiError({ status: 0, codigo: 'ENLACE_PAGO_INVALIDO', mensaje: 'El enlace de pago recibido no es válido.' });
+  }
+  return new URL(checkoutUrl, API_BASE).href;
+}
+
 export const crearOrden = soloLectura;
 export const iniciarPago = soloLectura;
 export const crearCliente = soloLectura;

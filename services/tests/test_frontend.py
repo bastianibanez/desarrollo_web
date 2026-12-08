@@ -155,6 +155,38 @@ next = () => json(200, { data: null, errors: [{ message: 'Sesión requerida', ex
 await assert.rejects(api.getMisPedidos(), e => e.status === 401);
 assert.equal(store.has(api.TOKEN_KEY), false);
 
+store.set(api.TOKEN_KEY, 't5');
+next = () => json(201, { id: 4, estado: 'pendiente', total: 9480 });
+const cuerpo = { direccion: { calle: 'P', numero: '1', comuna_id: 1 }, items: [{ combo_id: 3, cantidad: 1 }] };
+assert.equal((await api.crearPedido(cuerpo, 'clave-pedido')).id, 4);
+assert.equal(calls.at(-1).url, 'http://localhost:8000/api/ordenes');
+assert.equal(calls.at(-1).opts.headers['Idempotency-Key'], 'clave-pedido');
+assert.deepEqual(JSON.parse(calls.at(-1).opts.body), cuerpo);
+
+intentos = 0;
+next = () => { intentos++; return json(409, { detail: 'Stock insuficiente', codigo: 'INSUFFICIENT_STOCK' }); };
+await assert.rejects(api.crearPedido(cuerpo, 'clave-pedido'), e => e.status === 409 && e.codigo === 'INSUFFICIENT_STOCK');
+assert.equal(intentos, 1);
+
+next = () => json(201, { id: 2, estado: 'pendiente', checkout_url: '/simulador/pagos/checkout/abc123' });
+const pago = await api.iniciarPagoPedido('4', 'clave-pago');
+assert.deepEqual(JSON.parse(calls.at(-1).opts.body), { orden_id: 4 });
+assert.equal(api.urlPagoSimulado(pago.checkout_url), 'http://localhost:8000/simulador/pagos/checkout/abc123');
+for (const malo of ['https://otro.example/simulador/pagos/checkout/x', '/simulador/pagos/checkout/',
+  '/simulador/pagos/checkout/../../api', null]) {
+  assert.throws(() => api.urlPagoSimulado(malo), e => e.codigo === 'ENLACE_PAGO_INVALIDO');
+}
+
+next = () => json(200, { id: 2, estado: 'aprobado' });
+assert.equal((await api.consultarPago(2)).estado, 'aprobado');
+assert.equal(calls.at(-1).url, 'http://localhost:8000/api/pagos/2');
+assert.equal(calls.at(-1).opts.method, undefined);
+
+next = () => json(200, { id: 4, estado: 'cancelado' });
+await api.cancelarMiPedido(4, 'No podré recibirlo', 'clave-anular');
+assert.equal(calls.at(-1).url, 'http://localhost:8000/api/ordenes/4/cancelaciones');
+assert.equal(calls.at(-1).opts.headers['Idempotency-Key'], 'clave-anular');
+
 const antes = calls.length;
 assert.ok((await api.getProductos()).length > 0);
 await assert.rejects(api.crearOrden({}), /Demo estática/);

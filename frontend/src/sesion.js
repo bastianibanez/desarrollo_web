@@ -51,6 +51,10 @@ const MENSAJES = {
   TIMEOUT: 'Un servicio interno tardó demasiado en responder. Inténtalo en unos minutos.',
   VAULT_UNAVAILABLE: 'El sistema no pudo validar su configuración interna. Inténtalo más tarde.',
   FORBIDDEN: 'Tu perfil no tiene permiso para esta acción.',
+  INSUFFICIENT_STOCK: 'No hay stock suficiente para uno de los productos. Revisa tu carrito.',
+  ITEM_UNAVAILABLE: 'Uno de los productos ya no está disponible. Quítalo del carrito.',
+  IDEMPOTENCY_CONFLICT: 'El pedido cambió mientras se enviaba. Revisa el carrito e inténtalo de nuevo.',
+  VALIDATION_ERROR: 'Revisa los datos ingresados.',
 };
 
 export function mensajeError(err) {
