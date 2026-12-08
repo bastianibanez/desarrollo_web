@@ -1,18 +1,30 @@
-# Fit Express · demo estática
+# Fit Express · frontend
 
-El frontend muestra datos ficticios locales y abre con la cuenta de Camila Soto iniciada. El panel muestra una identidad administrativa de ejemplo. No hay autenticación real, peticiones a la API, correos ni pagos. Las acciones de escritura están deshabilitadas. El carrito se guarda únicamente en el navegador, en una clave independiente de la aplicación anterior.
+HTML, Bootstrap y JavaScript sin framework, servidos por Nginx en `http://localhost:5173` y construidos con Vite. Todas las llamadas van al API Gateway (`VITE_API_URL`, por defecto `http://localhost:8000/api`).
+
+| Pantalla | Backend |
+| --- | --- |
+| `acceso.html`, `confirmar.html` | Login, logout, registro y verificación de correo (S01, S02, S04, S05) |
+| `index.html` | Catálogo y precio del banner por GraphQL (G03) |
+| `carrito.html` | Comunas (S06), pedido con `Idempotency-Key` (S20), pago simulado (S34, S35) y checkout del simulador por el gateway |
+| `cuenta.html` | Perfil (G04), Mis pedidos (G01) y detalle (G02) con datos parciales, cancelación (S23) |
+| `panel.html` | Ingreso y control de rol reales; administración, caja, despacho y reporte con datos locales (`demo-datos.js`) |
 
 ```sh
+docker compose up -d --build
 npm ci --prefix frontend
 npm run dev --prefix frontend
-```
-
-Abrir http://localhost:5173. El navbar permite navegar entre Acceso, Panel y Mi cuenta. La pantalla Acceso muestra los formularios de ejemplo; `confirmar.html` lleva a la cuenta ficticia. El catálogo, cuenta, carrito y panel funcionan sin servicios backend. Las imágenes y Bootstrap continúan utilizando sus CDN existentes; la demo no es completamente offline.
-
-```sh
 npm run build --prefix frontend
 ```
 
-Publicar el contenido de `frontend/dist/` en cualquier servidor estático. El Nginx de la imagen frontend no tiene proxies al backend. Desde un Compose ya configurado también se puede iniciar solo el frontend con `docker compose up -d --build --no-deps frontend`.
+| Situación | Comportamiento |
+| --- | --- |
+| Sin sesión o sesión expirada | Vuelve a `acceso.html` con «Ingresa para continuar.» o «Tu sesión expiró. Ingresa nuevamente.» |
+| Rol sin permiso | Vuelve a la página del rol con «Tu perfil no tiene acceso a esa página.» |
+| Dependencia caída o lenta | Un reintento en lecturas; luego mensaje comprensible con código de seguimiento |
+| GraphQL con datos parciales | Muestra lo disponible y avisa qué parte falta, con código de seguimiento |
+| Stock insuficiente o datos inválidos | Mensaje del error y sin pedido nuevo |
 
-La prueba `services/tests/test_frontend.py` verifica datos, sesión ficticia y ausencia de dependencias de red/tokens. La antigua integración real del cliente se sustituyó por este contrato de demo; las pruebas del backend permanecen independientes.
+El token se guarda en `sessionStorage` y se descarta ante un 401. El carrito vive en `localStorage` (`fitexpress-carrito`). Bootstrap y las imágenes se cargan desde CDN.
+
+La prueba `services/tests/test_frontend.py` ejecuta `api.js` y `sesion.js` en Node con `fetch` simulado.
