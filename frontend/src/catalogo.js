@@ -49,7 +49,24 @@ function renderCatalogo() {
 }
 
 renderCatalogo();
+renderHero();
 desktop.addEventListener('change', renderCatalogo);
+
+function renderHero() {
+  const power = combos.find((c) => c.nombre === 'Combo Power');
+  if (!cargado || !power) return;
+  document.getElementById('hero-precio').textContent = formatearPrecio(power.precio);
+  const oferta = document.getElementById('hero-oferta');
+  const texto = document.getElementById('hero-oferta-texto');
+  if (power.precio_oferta != null) {
+    oferta.textContent = formatearPrecio(power.precio_oferta);
+    texto.textContent = 'tu precio de cliente';
+  } else {
+    oferta.textContent = 'Ingresa';
+    texto.textContent = 'y obtén precio de cliente';
+  }
+  document.getElementById('hero-precios').hidden = false;
+}
 
 function renderSeccion(seccion, items, tipo) {
   const carousel = document.getElementById(`carousel-${seccion}`);
