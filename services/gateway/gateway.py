@@ -23,23 +23,28 @@ from services.gateway.routes import ROUTES, SIMULATOR_ROUTES
 class RateLimiter:
     """Contadores por minuto en memoria, suficientes para la demo local."""
 
-    def __init__(self):
-        self.minute = None
-        self.counts = {}
+    def __init__(self, ventana=60, reloj=time.monotonic):
+        self.ventana, self.reloj = ventana, reloj
+        self.eventos = {}
+
+    def vigentes(self, key):
+        desde = self.reloj() - self.ventana
+        eventos = [t for t in self.eventos.get(key, []) if t > desde]
+        if eventos:
+            self.eventos[key] = eventos
+        else:
+            self.eventos.pop(key, None)
+        return eventos
 
     def allows(self, key, limit, add=True):
-        minute = int(time.monotonic() // 60)
-        if minute != self.minute:
-            self.minute = minute
-            self.counts.clear()
-        if self.counts.get(key, 0) >= limit:
+        if len(self.vigentes(key)) >= limit:
             return False
         if add:
             self.failure(key)
         return True
 
     def failure(self, key):
-        self.counts[key] = self.counts.get(key, 0) + 1
+        self.eventos.setdefault(key, []).append(self.reloj())
 
 
 def cors_origins():
