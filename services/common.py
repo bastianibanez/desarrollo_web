@@ -207,6 +207,13 @@ def resumen_bd(operaciones):
     return "BD " + "; ".join(f"{op} {', '.join(t)}" for op, t in grupos.items())
 
 
+def es_uuid(valor):
+    try:
+        return str(uuid.UUID(valor)) == valor.lower()
+    except (ValueError, AttributeError, TypeError):
+        return False
+
+
 def correlation(request):
     return {"X-Request-ID": request.state.request_id}
 
@@ -549,6 +556,8 @@ def application(ctx, startup=None, worker=None, external=False):
             notas.append(resumen_bd(operaciones))
         if response.status_code >= 500:
             notas.append(f"código de seguimiento {request.state.request_id}")
+        elif es_uuid(request.state.request_id):
+            notas.append(f"id {request.state.request_id}")
         log.info(
             "-> %-9s %-5s %-34s %s  %5.0f ms%s",
             peer,

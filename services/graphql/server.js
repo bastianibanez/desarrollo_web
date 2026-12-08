@@ -17,6 +17,12 @@ const logPlugin = {
   }
 };
 
+const HEX = new Set('0123456789abcdef');
+function esUuid(valor) {
+  if (typeof valor !== 'string' || valor.length !== 36) return false;
+  return [...valor].every((c, i) => ([8, 13, 18, 23].includes(i) ? c === '-' : HEX.has(c)));
+}
+
 async function startServer() {
   const keys = await loadKeys();
   const app = express();
@@ -28,7 +34,11 @@ async function startServer() {
     const otro = (valido ? 'gateway' : '?').padEnd(9);
     res.locals.notas = valido ? [] : ['rechazada'];
     console.log(`<- ${otro} ${req.method.padEnd(5)} ${ruta.padEnd(34)} - ${valido ? 'secreto OK' : 'secreto inválido'}`);
-    res.on('finish', () => console.log(`-> ${otro} ${req.method.padEnd(5)} ${ruta.padEnd(34)} ${res.statusCode}  ${String(Date.now() - started).padStart(5)} ms${res.locals.notas.map(n => ` - ${n}`).join('')}`));
+    const correlacion = req.headers['x-request-id'];
+    res.on('finish', () => {
+      const notas = esUuid(correlacion) ? [...res.locals.notas, `id ${correlacion}`] : res.locals.notas;
+      console.log(`-> ${otro} ${req.method.padEnd(5)} ${ruta.padEnd(34)} ${res.statusCode}  ${String(Date.now() - started).padStart(5)} ms${notas.map(n => ` - ${n}`).join('')}`);
+    });
     if (!valido) return res.status(403).json({ detail: 'Gateway no autorizado' });
     next();
   });
