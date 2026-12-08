@@ -368,10 +368,13 @@ class Context:
             self.upstream(target, method, path, "unavailable", started)
             fail(503, "Servicio dependiente no disponible", "DEPENDENCY_UNAVAILABLE")
         if r.status_code >= 400:
+            codigo = None
             try:
                 payload = r.json()
                 detail = payload.get("detail", "Operación rechazada")
+                codigo = payload.get("codigo")
                 if isinstance(detail, dict):
+                    codigo = detail.get("codigo", codigo)
                     detail = detail.get("detail", "Operación rechazada")
             except ValueError:
                 detail = "Servicio dependiente no disponible"
@@ -380,7 +383,7 @@ class Context:
             fail(
                 r.status_code if r.status_code < 500 else 503,
                 detail,
-                "DEPENDENCY_UNAVAILABLE" if r.status_code >= 500 else None,
+                "DEPENDENCY_UNAVAILABLE" if r.status_code >= 500 else codigo,
             )
         try:
             return r.json()

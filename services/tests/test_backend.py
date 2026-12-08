@@ -144,6 +144,8 @@ async def test_last_unit_concurrent_checkouts(stack):
     assert sorted(r.status_code for r in responses) == [201, 409], [
         r.text for r in responses
     ]
+    rejected = next(r for r in responses if r.status_code == 409)
+    assert rejected.json()["codigo"] == "INSUFFICIENT_STOCK"
     with stack.ctx["inventory"].read() as db:
         assert db.execute("SELECT COUNT(*) FROM reservas").fetchone()[0] == 1
     assert stack.stock() == 1
