@@ -20,6 +20,41 @@
     header .nav-link:focus-visible {
       box-shadow: 0 0 0 0.25rem rgba(46, 125, 50, 0.25);
     }
+
+    @media (max-width: 767.98px) {
+      .tabla-pedidos thead {
+        display: none;
+      }
+
+      .tabla-pedidos tr {
+        display: block;
+        padding: 0.5rem 0;
+        border-bottom: 1px solid var(--bs-border-color);
+      }
+
+      .tabla-pedidos td {
+        display: flex;
+        justify-content: space-between;
+        gap: 1rem;
+        border: 0;
+        text-align: right;
+      }
+
+      .tabla-pedidos td::before {
+        content: attr(data-label);
+        color: var(--bs-secondary-color);
+        text-align: left;
+      }
+
+      .tabla-pedidos td.acciones {
+        display: block;
+        text-align: left;
+      }
+
+      .tabla-pedidos td.acciones::before {
+        content: none;
+      }
+    }
   </style>
 </head>
 
@@ -87,7 +122,7 @@
         <div id="pedidos-alert"></div>
         <button id="actualizar-pedidos" type="button" class="btn btn-outline-secondary mb-3">Actualizar</button>
         <div class="table-responsive">
-          <table class="table table-sm align-middle mb-0">
+          <table class="table table-sm align-middle mb-0 tabla-pedidos">
             <thead>
               <tr>
                 <th>N°</th>
@@ -95,12 +130,11 @@
                 <th>Estado</th>
                 <th>Pago</th>
                 <th class="text-end">Total</th>
-                <th>Motivo de anulación</th>
-                <th></th>
+                <th>Acciones</th>
               </tr>
             </thead>
             <tbody id="mis-ordenes">
-              <tr><td colspan="7" class="text-body-secondary">Cargando pedidos…</td></tr>
+              <tr><td colspan="6" class="text-body-secondary">Cargando pedidos…</td></tr>
             </tbody>
           </table>
         </div>

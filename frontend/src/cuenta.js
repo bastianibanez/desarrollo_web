@@ -1,4 +1,4 @@
-import { getMisPedidos, getPedidoDetalle, cancelarPedido, iniciarPago } from './api.js';
+import { getMisPedidos, getPedidoDetalle, cancelarMiPedido } from './api.js';
 import { formatearPrecio } from './formato.js';
 import { alerta, cerrarSesion, irAAcceso, mensajeError, mostrarMotivo, requerirSesion } from './sesion.js';
 
@@ -13,10 +13,11 @@ function textoPago(p) {
   return p.pagoNoDisponible ? 'No disponible' : 'Sin pago';
 }
 
-function celda(texto, clase) {
+function celda(texto, clase, rotulo) {
   const td = document.createElement('td');
   td.textContent = texto;
   if (clase) td.className = clase;
+  if (rotulo) td.dataset.label = rotulo;
   return td;
 }
 
@@ -34,45 +35,40 @@ async function cargarPedidos() {
     const tr = document.createElement('tr');
     tr.dataset.pedido = p.id;
     tr.append(
-      celda(p.id), celda(fecha(p.creadoEn)), celda(p.estado),
-      celda(textoPago(p), p.pagoNoDisponible ? 'text-warning-emphasis' : ''),
-      celda(p.total == null ? '—' : formatearPrecio(p.total), 'text-end'),
+      celda(p.id, '', 'N°'), celda(fecha(p.creadoEn), '', 'Fecha'), celda(p.estado, '', 'Estado'),
+      celda(textoPago(p), p.pagoNoDisponible ? 'text-warning-emphasis' : '', 'Pago'),
+      celda(p.total == null ? '—' : formatearPrecio(p.total), 'text-end', 'Total'),
     );
-    const motivo = document.createElement('td');
     const acciones = document.createElement('td');
+    acciones.className = 'acciones';
     const ver = document.createElement('a');
-    ver.className = 'btn btn-sm btn-outline-secondary me-2';
+    ver.className = 'btn btn-sm btn-outline-secondary me-2 mb-1';
     ver.href = `cuenta.html?pedido=${encodeURIComponent(p.id)}`;
     ver.textContent = 'Ver detalle';
     acciones.append(ver);
-    if (p.estado === 'pendiente') {
+    if (p.estado === 'pendiente' || p.estado === 'pagado') {
       const input = document.createElement('input');
-      input.className = 'form-control form-control-sm';
-      input.placeholder = 'Motivo';
+      input.className = 'form-control form-control-sm d-inline-block w-auto me-2 mb-1';
+      input.placeholder = 'Motivo de anulación';
       input.setAttribute('aria-label', `Motivo de anulación del pedido ${p.id}`);
       input.maxLength = 1000;
-      motivo.append(input);
-      for (const [titulo, accion] of [
+      const opciones = [
         ['Pagar', async () => {
-          const pago = await iniciarPago(p.id);
-          if (!/^\/simulador\/pagos\/checkout\/[a-f0-9]+$/.test(pago.checkout_url)) throw new Error('Enlace de pago inválido');
-          const enlace = document.createElement('a');
-          enlace.href = pago.checkout_url;
-          enlace.target = '_blank';
-          enlace.rel = 'noopener noreferrer';
-          enlace.textContent = ' Abrir pago simulado';
-          alerta('cuenta-alert', 'info', 'Abre el simulador y luego actualiza tus pedidos.');
-          $('cuenta-alert').append(enlace);
+          sessionStorage.setItem('compra-pendiente', JSON.stringify({ pedidoId: p.id, total: p.total }));
+          location.href = 'carrito.html';
         }],
         ['Anular', async () => {
-          if (!input.value.trim()) throw new Error('Indica el motivo de anulación.');
-          await cancelarPedido(p.id, input.value);
+          const texto = input.value.trim();
+          if (!texto) throw new Error('Indica el motivo de anulación.');
+          await cancelarMiPedido(p.id, texto, `anular-${p.id}-${texto.length}-${encodeURIComponent(texto).slice(0, 60)}`);
+          alerta('cuenta-alert', 'success', `Pedido N° ${p.id} anulado.`);
           await cargarPedidos();
         }],
-      ]) {
+      ].filter(([titulo]) => titulo === 'Anular' || p.estado === 'pendiente');
+      for (const [titulo, accion] of opciones) {
         const boton = document.createElement('button');
         boton.type = 'button';
-        boton.className = 'btn btn-sm btn-outline-success me-2';
+        boton.className = 'btn btn-sm btn-outline-success me-2 mb-1';
         boton.textContent = titulo;
         boton.addEventListener('click', async () => {
           boton.disabled = true;
@@ -81,16 +77,17 @@ async function cargarPedidos() {
             else alerta('cuenta-alert', 'danger', mensajeError(err));
           } finally { boton.disabled = false; }
         });
+        if (titulo === 'Anular') acciones.append(input);
         acciones.append(boton);
       }
     }
-    tr.append(motivo, acciones);
+    tr.append(acciones);
     return tr;
   });
   if (!filas.length) {
     const tr = document.createElement('tr');
     const td = document.createElement('td');
-    td.colSpan = 7;
+    td.colSpan = 6;
     td.textContent = 'Aún no tienes pedidos.';
     tr.append(td);
     filas.push(tr);
