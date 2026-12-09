@@ -2,7 +2,7 @@
 
 Proyecto para las evaluaciones 2 y 3. El objetivo es mostrar las responsabilidades de cada servicio, las reglas de negocio y los controles pedidos en la rúbrica, con una implementación que se pueda explicar y ejecutar localmente.
 
-El backend nuevo está en `services/` y se inicia con `docker-compose.yml`. El backend anterior y su base se conservan. El frontend consume el backend por el gateway en acceso, registro, perfil, catálogo, checkout, pago simulado, Mis pedidos y cancelación del cliente; el panel interno (administración, caja, despacho y reportes) sigue con datos locales.
+El backend nuevo está en `services/` y se inicia con `docker-compose.yml`. El backend anterior y su base se conservan. El frontend consume el backend por el gateway en todas sus pantallas: acceso, registro, perfil, catálogo, checkout, pago simulado, Mis pedidos, cancelación y devoluciones del cliente, y el panel interno (administración, caja, despacho, devoluciones y reporte).
 
 ## Cómo está organizado
 
@@ -107,6 +107,7 @@ Estado inicial controlado (borra los volúmenes del proyecto) y ejecución del p
 
 ```sh
 export E3_PASSWORD='<contraseña de prueba, 12+ caracteres>'
+export RESEND_API_KEY="$(cat ~/.config/fitexpress-e3/resend_api_key)"   # opcional: correo real por Resend (ADR-002)
 .venv/bin/python scripts/e3/restaurar.py --salida estado-inicial.json
 .venv/bin/python scripts/e3/ejecutar.py --serie A --restaurar
 .venv/bin/python scripts/e3/ejecutar.py --serie B --restaurar --pruebas P13,P19 --viewports movil

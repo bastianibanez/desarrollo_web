@@ -7,8 +7,8 @@ HTML, Bootstrap y JavaScript sin framework, servidos por Nginx en `http://localh
 | `acceso.html`, `confirmar.html` | Login, logout, registro y verificación de correo (S01, S02, S04, S05) |
 | `index.html` | Catálogo y precio del banner por GraphQL (G03) |
 | `carrito.html` | Comunas (S06), pedido con `Idempotency-Key` (S20), pago simulado (S34, S35) y checkout del simulador por el gateway |
-| `cuenta.html` | Perfil (G04), Mis pedidos (G01) y detalle (G02) con datos parciales, cancelación (S23) |
-| `panel.html` | Ingreso y control de rol reales; administración, caja, despacho y reporte con datos locales (`demo-datos.js`) |
+| `cuenta.html` | Perfil (G04), Mis pedidos (G01) y detalle (G02) con datos parciales, cancelación (S23), solicitud y seguimiento de devoluciones excepcionales (S37, S38) |
+| `panel.html` | Según el rol: clientes y funcionarios (S07–S12), productos (G03 con stock, S17–S19), caja Web (S28, S29), anulación (S23), devoluciones (S38, S40), reporte (G06), caja del cajero (G05, S34, S33) y despacho (G05, G02, S24–S26) |
 
 ```sh
 docker compose up -d --build
