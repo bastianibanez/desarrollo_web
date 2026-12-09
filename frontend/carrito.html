@@ -109,11 +109,13 @@
                     <label for="calle" class="form-label">Calle</label>
                     <input type="text" class="form-control" id="calle" name="calle" autocomplete="address-line1"
                       placeholder="Av. Providencia" maxlength="150" pattern=".*\S.*" required />
+                    <div class="invalid-feedback">Indica la calle.</div>
                   </div>
                   <div class="col-sm-4">
                     <label for="numero" class="form-label">Número</label>
                     <input type="text" class="form-control" id="numero" name="numero" placeholder="1234" maxlength="20"
                       pattern=".*\S.*" required />
+                    <div class="invalid-feedback">Indica el número.</div>
                   </div>
                   <div class="col-sm-6">
                     <label for="departamento" class="form-label">Departamento <span
@@ -126,6 +128,7 @@
                     <select class="form-select" id="comuna" name="comuna" required>
                       <option value="" selected disabled>Elige una comuna</option>
                     </select>
+                    <div class="invalid-feedback">Elige la comuna de despacho.</div>
                     <div class="form-text">El costo de despacho depende de la comuna.</div>
                   </div>
                 </div>
