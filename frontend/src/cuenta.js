@@ -1,4 +1,4 @@
-import { getMisPedidos, getPedidoDetalle, cancelarMiPedido } from './api.js';
+import { getMisPedidos, getPedidoDetalle, cancelarMiPedido, getSolicitudes, solicitarDevolucion } from './api.js';
 import { formatearPrecio } from './formato.js';
 import { alerta, cerrarSesion, irAAcceso, mensajeError, mostrarMotivo, requerirSesion } from './sesion.js';
 
@@ -81,6 +81,31 @@ async function cargarPedidos() {
         acciones.append(boton);
       }
     }
+    if (['preparando', 'enviado', 'entregado'].includes(p.estado)) {
+      const motivo = document.createElement('input');
+      motivo.className = 'form-control form-control-sm d-inline-block w-auto me-2 mb-1';
+      motivo.placeholder = 'Motivo de la devolución';
+      motivo.setAttribute('aria-label', `Motivo de la devolución del pedido ${p.id}`);
+      motivo.maxLength = 1000;
+      const boton = document.createElement('button');
+      boton.type = 'button';
+      boton.className = 'btn btn-sm btn-outline-success me-2 mb-1';
+      boton.textContent = 'Solicitar devolución';
+      boton.addEventListener('click', async () => {
+        boton.disabled = true;
+        try {
+          const texto = motivo.value.trim();
+          if (!texto) throw new Error('Indica el motivo de la devolución.');
+          await solicitarDevolucion(p.id, texto);
+          alerta('cuenta-alert', 'success', `Solicitud de devolución del pedido N° ${p.id} enviada.`);
+          await cargarSolicitudes();
+        } catch (err) {
+          if (err.status === 401) irAAcceso();
+          else alerta('cuenta-alert', 'danger', mensajeError(err));
+        } finally { boton.disabled = false; }
+      });
+      acciones.append(motivo, boton);
+    }
     tr.append(acciones);
     return tr;
   });
@@ -100,6 +125,29 @@ $('actualizar-pedidos').addEventListener('click', async () => {
     else alerta('cuenta-alert', 'danger', mensajeError(err));
   }
 });
+
+async function cargarSolicitudes() {
+  const solicitudes = await getSolicitudes();
+  const filas = solicitudes.map(sol => {
+    const tr = document.createElement('tr');
+    tr.dataset.solicitud = sol.id;
+    tr.append(
+      celda(sol.id, '', 'N°'), celda(sol.pedido_id, '', 'Pedido'), celda(fecha(sol.creado_en), '', 'Fecha'),
+      celda(sol.motivo, '', 'Motivo'), celda(sol.estado, '', 'Estado'),
+      celda(sol.reembolso ? `${sol.reembolso.estado} · ${formatearPrecio(sol.reembolso.monto_devuelto ?? 0)}` : '—', '', 'Devolución'),
+    );
+    return tr;
+  });
+  if (!filas.length) {
+    const tr = document.createElement('tr');
+    const td = document.createElement('td');
+    td.colSpan = 6;
+    td.textContent = 'No tienes solicitudes de devolución.';
+    tr.append(td);
+    filas.push(tr);
+  }
+  $('mis-solicitudes').replaceChildren(...filas);
+}
 
 function fila(dl, termino, valor) {
   const dt = document.createElement('dt');
@@ -181,6 +229,7 @@ try {
   const pedidoId = new URLSearchParams(location.search).get('pedido');
   if (pedidoId) await cargarDetalle(pedidoId);
   await cargarPedidos();
+  await cargarSolicitudes();
 } catch (err) {
   if (err.status === 401) irAAcceso('expirada');
   else alerta('cuenta-alert', 'danger', mensajeError(err));

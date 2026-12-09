@@ -187,10 +187,55 @@ await api.cancelarMiPedido(4, 'No podré recibirlo', 'clave-anular');
 assert.equal(calls.at(-1).url, 'http://localhost:8000/api/ordenes/4/cancelaciones');
 assert.equal(calls.at(-1).opts.headers['Idempotency-Key'], 'clave-anular');
 
-const antes = calls.length;
-assert.ok((await api.getProductos()).length > 0);
-await assert.rejects(api.crearOrden({}), /Demo estática/);
-assert.equal(calls.length, antes);
+next = () => json(200, { data: { pedidos: { items: [{ id: '7', estado: 'pagado', creadoEn: 'x', pagadoEn: 'y' }] } } });
+const cola = await api.getPedidos('despacho');
+assert.equal(cola.pedidos[0].id, '7');
+const pedidaCola = JSON.parse(calls.at(-1).opts.body).query;
+assert.ok(!pedidaCola.includes('total') && !pedidaCola.includes('pago'));
+
+next = () => json(200, {
+  data: { pedidos: { items: [{ id: '8', estado: 'pagado', creadoEn: 'x', pagadoEn: 'y', total: 9480, ventaId: '3', pago: null }] } },
+  errors: [{ message: 'No disponible', path: ['pedidos', 'items', 0, 'pago'], extensions: { code: 'DEPENDENCY_UNAVAILABLE' } }],
+});
+const caja = await api.getPedidos('cajero');
+assert.equal(caja.pedidos[0].pagoNoDisponible, true);
+assert.equal(caja.incompleto, true);
+
+next = () => json(200, { id: 7, estado: 'preparando', version: 3 });
+await api.avanzarPedido(7, 'preparacion', 2);
+assert.equal(calls.at(-1).url, 'http://localhost:8000/api/ordenes/7/preparacion');
+assert.deepEqual(JSON.parse(calls.at(-1).opts.body), { version: 2 });
+assert.ok(calls.at(-1).opts.headers['Idempotency-Key']);
+
+next = () => json(200, { data: { reporteVentas: { cantidadVentas: 2, totalCobrado: null, totalDevuelto: null, netoCobrado: null, ventas: { items: [] } } },
+  errors: ['totalCobrado', 'totalDevuelto', 'netoCobrado'].map(campo => ({ message: 'No disponible', path: ['reporteVentas', campo], extensions: { code: 'DEPENDENCY_UNAVAILABLE' } })) });
+const reporte = await api.getReporte('2026-12-01', '2026-12-08');
+assert.equal(reporte.cantidad, 2);
+assert.equal(reporte.cobrado, null);
+assert.equal(reporte.totalesNoDisponibles, true);
+
+next = () => json(200, { data: { reporteVentas: { cantidadVentas: 1, totalCobrado: '9480', totalDevuelto: '0', netoCobrado: '9480', ventas: { items: [] } } } });
+const completo = await api.getReporte('2026-12-01', '2026-12-08');
+assert.equal(completo.neto, 9480);
+assert.equal(completo.totalesNoDisponibles, false);
+
+next = () => json(200, { numero: 'FE-00000001', estado_envio: 'simulado' });
+await api.enviarComprobante(5);
+assert.equal(calls.at(-1).url, 'http://localhost:8000/api/ventas/5/comprobante/envios');
+assert.ok(calls.at(-1).opts.headers['Idempotency-Key']);
+
+next = () => json(201, { id: 1, estado: 'pendiente' });
+await api.solicitarDevolucion('9', 'Llegó dañado');
+assert.deepEqual(JSON.parse(calls.at(-1).opts.body), { pedido_id: 9, motivo: 'Llegó dañado' });
+
+next = () => json(202, { id: 1, estado: 'aprobada' });
+await api.decidirSolicitud(1, 'aprobar', 'Verificado');
+assert.equal(calls.at(-1).url, 'http://localhost:8000/api/solicitudes-reembolso/1/decisiones');
+assert.deepEqual(JSON.parse(calls.at(-1).opts.body), { decision: 'aprobar', motivo: 'Verificado' });
+
+next = () => json(200, { items: [{ id: 1, nombres: 'Ana' }], paginacion: { pagina: 1, limite: 50, total: 1 } });
+assert.equal((await api.getClientes())[0].nombres, 'Ana');
+assert.equal(calls.at(-1).url, 'http://localhost:8000/api/admin/clientes?limite=50');
 """
 
 GUARDIA = r"""
@@ -248,7 +293,7 @@ assert.equal(caja.textContent, 'Tu sesión expiró. Ingresa nuevamente.');
 
 def run_node(tmp_path, script):
     src = Path(__file__).resolve().parents[2] / "frontend" / "src"
-    for name in ("api.js", "sesion.js", "navbar.js", "demo.js", "demo-datos.js"):
+    for name in ("api.js", "sesion.js", "navbar.js"):
         shutil.copyfile(src / name, tmp_path / name)
     (tmp_path / "package.json").write_text('{"type":"module"}')
     result = subprocess.run(

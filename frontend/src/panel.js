@@ -2,7 +2,8 @@ import {
   crearCliente, crearProducto, crearUsuario, editarCliente, editarProducto,
   editarUsuario, eliminarProducto, getCategorias, getClientes, getComunas,
   getProductos, getUsuarios, getCajas, asignarCaja, cancelarPedido,
-  getReporte, getPedidos, getDespacho, avanzarPedido, iniciarPago, enviarComprobante,
+  getReporte, getPedidos, getDespacho, avanzarPedido, iniciarPagoPedido, urlPagoSimulado, enviarComprobante,
+  getSolicitudes, decidirSolicitud,
 } from './api.js';
 import { formatearPrecio } from './formato.js';
 import { validarRut } from './rut.js';
@@ -35,10 +36,6 @@ function boton(texto, clase, alHacerClick) {
   b.className = `btn btn-sm btn-${clase}`;
   b.textContent = texto;
   b.addEventListener('click', alHacerClick);
-  if (['Eliminar', 'Activar', 'Desactivar', 'Iniciar pago'].includes(texto)) {
-    b.disabled = true;
-    b.title = 'Demo estática: acción de ejemplo';
-  }
   return b;
 }
 
@@ -60,6 +57,8 @@ function llenarTabla(id, filas, columnas) {
   }
   $(id).replaceChildren(...filas);
 }
+
+const rotular = (tr, rotulos) => rotulos.forEach((rotulo, i) => { if (tr.cells[i]) tr.cells[i].dataset.label = rotulo; });
 
 const fila = (...celdas) => {
   const tr = document.createElement('tr');
@@ -186,7 +185,7 @@ function filaProducto(p) {
     celda(p.categoria),
     celda(formatearPrecio(p.precio), 'text-end'),
     celda(p.precio_oferta != null ? formatearPrecio(p.precio_oferta) : '—', 'text-end'),
-    celda(p.stock > 0 ? String(p.stock) : insignia('Agotado', 'danger'), 'text-end'),
+    celda(p.activo === false ? insignia('Retirado', 'secondary') : p.stock > 0 ? String(p.stock) : insignia('Agotado', 'danger'), 'text-end'),
     acciones(
       boton('Editar', 'outline-secondary', () => rellenar($('producto-form'), p)),
       boton('Eliminar', 'outline-danger', () => {
@@ -223,6 +222,8 @@ $('producto-form').addEventListener('submit', (e) => {
 let cajaId;
 let seleccionado;
 const fecha = value => value ? new Date(value).toLocaleString('es-CL') : '—';
+const dinero = valor => (valor == null ? 'No disponible' : formatearPrecio(valor));
+const ENVIO = { simulado: 'Envío simulado registrado.', pendiente: 'Envío por correo en curso.', enviado: 'Enviado por correo.', fallido: 'El envío por correo falló.' };
 async function cargarCaja() {
   const [cajas, usuarios] = await Promise.all([getCajas(), getUsuarios()]);
   const caja = cajas.find(c => c.nombre === 'Web');
@@ -241,55 +242,87 @@ $('caja-form').addEventListener('submit', e => {
 });
 $('admin-anular-form').addEventListener('submit', e => {
   e.preventDefault();
-  intentar(() => cancelarPedido($('an-orden').value, $('an-motivo').value), 'Pedido anulado');
+  intentar(async () => {
+    await cancelarPedido($('an-orden').value, $('an-motivo').value.trim(), crypto.randomUUID());
+    e.target.reset();
+  }, 'Pedido anulado');
 });
 $('reporte-form').addEventListener('submit', e => {
   e.preventDefault();
   intentar(async () => {
     const reporte = await getReporte($('rep-desde').value, $('rep-hasta').value);
     llenarTabla('reporte-ventas', reporte.ventas.map(v => fila(celda(v.id), celda(fecha(v.fecha)),
-      celda(v.pedidoId), celda(formatearPrecio(v.total), 'text-end'))), 4);
-    $('reporte-total').textContent = formatearPrecio(reporte.total);
+      celda(v.pedidoId), celda(v.estadoPedido), celda(formatearPrecio(v.total), 'text-end'))), 5);
+    $('reporte-cantidad').textContent = reporte.cantidad ?? 'No disponible';
+    $('reporte-cobrado').textContent = dinero(reporte.cobrado);
+    $('reporte-devuelto').textContent = dinero(reporte.devuelto);
+    $('reporte-total').textContent = dinero(reporte.neto);
+    if (reporte.incompleto) {
+      aviso('warning', `Parte del reporte no está disponible en este momento. Código de seguimiento: ${reporte.requestId}`);
+    }
   });
 });
 async function cargarPagos() {
-  const pedidos = await getPedidos('cajero', { estado: 'pendiente' });
-  llenarTabla('caja-pendientes', pedidos.map(p => fila(celda(p.id), celda(p.estado), celda(fecha(p.creadoEn)),
-    celda(formatearPrecio(p.total), 'text-end'), celda(p.pago?.estado || 'Sin pago'),
-    acciones(boton('Iniciar pago', 'success', () => intentar(async () => {
-      const pago = await iniciarPago(p.id);
-      if (!/^\/simulador\/pagos\/checkout\/[a-f0-9]+$/.test(pago.checkout_url)) throw new Error('Enlace de pago inválido');
-      aviso('info', 'Abre el simulador y actualiza la lista al terminar.');
-      const enlace = document.createElement('a');
-      enlace.href = pago.checkout_url;
-      enlace.target = '_blank';
-      enlace.rel = 'noopener noreferrer';
-      enlace.textContent = ' Abrir pago simulado';
-      $('panel-alert').append(enlace);
-    }))))), 6);
+  const { pedidos, incompleto, requestId } = await getPedidos('cajero');
+  if (incompleto) aviso('warning', `El estado de pago de algunos pedidos no está disponible. Código de seguimiento: ${requestId}`);
+  llenarTabla('caja-pendientes', pedidos.map(p => {
+    const botones = [];
+    if (p.estado === 'pendiente') {
+      botones.push(boton('Iniciar pago', 'success', () => intentar(async () => {
+        const pago = await iniciarPagoPedido(p.id, crypto.randomUUID());
+        const enlace = document.createElement('a');
+        enlace.href = urlPagoSimulado(pago.checkout_url);
+        enlace.target = '_blank';
+        enlace.rel = 'noopener noreferrer';
+        enlace.textContent = ' Abrir pago simulado';
+        aviso('info', 'Abre el simulador y actualiza la lista al terminar.');
+        $('panel-alert').append(enlace);
+      })));
+    }
+    if (p.ventaId) {
+      botones.push(boton('Reenviar comprobante', 'outline-success', () => intentar(async () => {
+        const comprobante = await enviarComprobante(p.ventaId);
+        aviso('success', `Comprobante ${comprobante.numero} reenviado. ${ENVIO[comprobante.estado_envio] ?? ''}`);
+      })));
+    }
+    const tr = fila(celda(p.id), celda(p.estado), celda(fecha(p.creadoEn)),
+      celda(p.total == null ? '—' : formatearPrecio(p.total), 'text-end'),
+      celda(p.pago?.estado || (p.pagoNoDisponible ? 'No disponible' : 'Sin pago')), acciones(...botones));
+    tr.dataset.pedido = p.id;
+    rotular(tr, ['N°', 'Estado', 'Fecha', 'Total', 'Pago']);
+    return tr;
+  }), 6);
 }
 $('comprobante-form').addEventListener('submit', e => {
   e.preventDefault();
-  intentar(() => enviarComprobante($('comp-venta').value), 'Comprobante emitido y envío simulado registrado');
+  intentar(async () => {
+    const comprobante = await enviarComprobante($('comp-venta').value);
+    aviso('success', `Comprobante ${comprobante.numero} emitido. ${ENVIO[comprobante.estado_envio] ?? ''}`);
+  });
 });
 async function cargarDespachos() {
-  const pedidos = await getPedidos('despacho');
-  llenarTabla('despacho-cola', pedidos.filter(p => p.estado !== 'entregado').map(p => fila(
-    celda(p.id), celda(fecha(p.pagadoEn)), celda(p.estado),
-    acciones(boton('Ver', 'outline-success', () => intentar(() => seleccionarPedido(p.id))))
-  )), 4);
+  const { pedidos } = await getPedidos('despacho');
+  llenarTabla('despacho-cola', pedidos.filter(p => p.estado !== 'entregado').map(p => {
+    const tr = fila(celda(p.id), celda(fecha(p.pagadoEn)), celda(p.estado),
+      acciones(boton('Ver', 'outline-success', () => intentar(() => seleccionarPedido(p.id)))));
+    tr.dataset.pedido = p.id;
+    return tr;
+  }), 4);
 }
 async function seleccionarPedido(id) {
   seleccionado = await getDespacho(id);
   const p = seleccionado;
   $('oi-numero').textContent = p.id;
   $('oi-pagado').textContent = fecha(p.pagadoEn);
-  $('oi-cliente').textContent = `${p.cliente.nombres} ${p.cliente.apellidos}`;
-  $('oi-direccion').textContent = [p.direccion.calle, p.direccion.numero, p.direccion.departamento, p.direccion.comuna].filter(Boolean).join(' ');
+  $('oi-cliente').textContent = p.cliente ? `${p.cliente.nombres} ${p.cliente.apellidos}` : '—';
+  $('oi-direccion').textContent = p.direccion
+    ? [p.direccion.calle, p.direccion.numero, p.direccion.departamento, p.direccion.comuna].filter(Boolean).join(' ')
+    : '—';
+  $('oi-estado').textContent = p.estado;
   llenarTabla('oi-items', p.lineas.map(l => fila(celda(l.nombre), celda(l.cantidad, 'text-end'))), 2);
   $('btn-imprimir').disabled = false;
   $('btn-preparando').disabled = !['pagado', 'preparando', 'enviado'].includes(p.estado);
-  $('btn-preparando').textContent = { pagado: 'Preparando', preparando: 'Marcar enviado', enviado: 'Marcar entregado' }[p.estado] || 'Entregado';
+  $('btn-preparando').textContent = { pagado: 'Marcar preparando', preparando: 'Marcar enviado', enviado: 'Marcar entregado' }[p.estado] || 'Entregado';
 }
 $('btn-imprimir').addEventListener('click', () => { if (seleccionado) window.print(); });
 $('btn-preparando').addEventListener('click', () => intentar(async () => {
@@ -297,12 +330,38 @@ $('btn-preparando').addEventListener('click', () => intentar(async () => {
   const p = seleccionado;
   const accion = { pagado: 'preparacion', preparando: 'envios', enviado: 'entregas' }[p.estado];
   if (!accion) return;
-  await avanzarPedido(p.id, accion, p.version);
+  const nuevo = await avanzarPedido(p.id, accion, p.version);
   await seleccionarPedido(p.id);
   await cargarDespachos();
-}, 'Estado actualizado'));
+  aviso('success', `Pedido N° ${p.id} quedó ${nuevo.estado}.`);
+}));
 $('actualizar-pagos').addEventListener('click', () => intentar(cargarPagos));
 $('actualizar-despachos').addEventListener('click', () => intentar(cargarDespachos));
+
+async function cargarSolicitudes() {
+  const solicitudes = await getSolicitudes();
+  llenarTabla('admin-solicitudes', solicitudes.map(s => {
+    const motivo = document.createElement('input');
+    motivo.className = 'form-control form-control-sm';
+    motivo.placeholder = 'Motivo de la decisión';
+    motivo.setAttribute('aria-label', `Motivo de la decisión de la solicitud ${s.id}`);
+    motivo.maxLength = 1000;
+    const decidir = decision => () => intentar(async () => {
+      if (!motivo.value.trim()) throw new Error('Indica el motivo de la decisión.');
+      await decidirSolicitud(s.id, decision, motivo.value.trim());
+      await cargarSolicitudes();
+    }, decision === 'aprobar' ? `Solicitud ${s.id} aprobada` : `Solicitud ${s.id} rechazada`);
+    const pendiente = s.estado === 'pendiente';
+    const tr = fila(celda(s.id), celda(s.pedido_id), celda(fecha(s.creado_en)), celda(s.motivo), celda(s.estado),
+      celda(s.reembolso ? `${s.reembolso.estado} · ${formatearPrecio(s.reembolso.monto_devuelto ?? 0)}` : '—'),
+      pendiente ? celda(motivo) : celda(s.decision?.motivo ?? '—'),
+      pendiente ? acciones(boton('Aprobar', 'success', decidir('aprobar')), boton('Rechazar', 'outline-danger', decidir('rechazar'))) : celda(''));
+    tr.dataset.solicitud = s.id;
+    rotular(tr, ['N°', 'Pedido', 'Fecha', 'Motivo del cliente', 'Estado', 'Devolución', 'Motivo de la decisión']);
+    return tr;
+  }), 8);
+}
+$('actualizar-solicitudes').addEventListener('click', () => intentar(cargarSolicitudes));
 
 // --- Pestañas según el rol ---
 function mostrarSegunRol(rol) {
@@ -326,8 +385,13 @@ try {
     await intentar(cargarClientes);
     await intentar(cargarUsuarios);
     await intentar(cargarCaja);
-    $('rep-desde').value = '2026-11-01';
-    $('rep-hasta').value = '2026-11-30';
+    await intentar(cargarSolicitudes);
+  }
+  if (usuario.rol === 'administrador' || usuario.rol === 'dueno') {
+    const hoy = new Date();
+    const dia = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    $('rep-desde').value = dia(new Date(hoy.getFullYear(), hoy.getMonth(), 1));
+    $('rep-hasta').value = dia(hoy);
     $('reporte-form').dispatchEvent(new Event('submit', { cancelable: true }));
   }
   if (usuario.rol === 'cajero') await intentar(cargarPagos);

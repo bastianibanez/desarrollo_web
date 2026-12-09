@@ -44,6 +44,40 @@
         width: 100%;
       }
     }
+    @media (max-width: 767.98px) {
+      .tabla-tarjetas thead {
+        display: none;
+      }
+
+      .tabla-tarjetas tr {
+        display: block;
+        padding: 0.5rem 0;
+        border-bottom: 1px solid var(--bs-border-color);
+      }
+
+      .tabla-tarjetas td {
+        display: flex;
+        justify-content: space-between;
+        gap: 1rem;
+        border: 0;
+        text-align: right;
+      }
+
+      .tabla-tarjetas td::before {
+        content: attr(data-label);
+        color: var(--bs-secondary-color);
+        text-align: left;
+      }
+
+      .tabla-tarjetas td.text-end:last-child {
+        display: block;
+        text-align: left;
+      }
+
+      .tabla-tarjetas td.text-end:last-child::before {
+        content: none;
+      }
+    }
   </style>
 </head>
 
@@ -77,7 +111,7 @@
       <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-4">
         <div>
           <h1 class="h2 text-success mb-0">Panel</h1>
-          <p id="panel-usuario" class="text-body-secondary mb-0">Maqueta: se muestran las pestañas de todos los roles</p>
+          <p id="panel-usuario" class="text-body-secondary mb-0">Cargando…</p>
         </div>
         <button id="btn-logout" type="button" class="btn btn-outline-secondary">Cerrar sesión</button>
       </div>
@@ -116,6 +150,11 @@
           <button class="nav-link" id="tab-anular" type="button" role="tab"
             data-bs-toggle="tab" data-bs-target="#pane-anular" aria-controls="pane-anular"
             aria-selected="false">Anular pedido</button>
+        </li>
+        <li class="nav-item" role="presentation" data-roles="administrador">
+          <button class="nav-link" id="tab-devoluciones" type="button" role="tab"
+            data-bs-toggle="tab" data-bs-target="#pane-devoluciones" aria-controls="pane-devoluciones"
+            aria-selected="false">Devoluciones</button>
         </li>
         <li class="nav-item" role="presentation" data-roles="administrador dueno">
           <button class="nav-link" id="tab-reporte" type="button" role="tab"
@@ -402,6 +441,31 @@
           </div>
         </div>
 
+        <div class="tab-pane fade" id="pane-devoluciones" data-roles="administrador"
+          role="tabpanel" aria-labelledby="tab-devoluciones" tabindex="0">
+          <div class="border rounded-3 p-3 p-md-4 mb-4">
+            <h2 class="h6 text-body-secondary mb-3">Solicitudes de devolución excepcional</h2>
+            <button id="actualizar-solicitudes" type="button" class="btn btn-outline-secondary mb-3">Actualizar</button>
+            <div class="table-responsive">
+              <table class="table table-sm align-middle mb-0 tabla-tarjetas">
+                <thead>
+                  <tr>
+                    <th>N°</th>
+                    <th>Pedido</th>
+                    <th>Fecha</th>
+                    <th>Motivo del cliente</th>
+                    <th>Estado</th>
+                    <th>Devolución</th>
+                    <th>Motivo de la decisión</th>
+                    <th class="text-end">Acciones</th>
+                  </tr>
+                </thead>
+                <tbody id="admin-solicitudes"><tr><td colspan="8">Cargando…</td></tr></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
         <!-- ============ REPORTE DE VENTAS (administrador y dueño) ============ -->
         <div class="tab-pane fade" id="pane-reporte" data-roles="administrador dueno"
           role="tabpanel" aria-labelledby="tab-reporte" tabindex="0">
@@ -433,13 +497,26 @@
                     <th>N° venta</th>
                     <th>Fecha</th>
                     <th>Pedido</th>
+                    <th>Estado del pedido</th>
                     <th class="text-end">Total</th>
                   </tr>
                 </thead>
-                <tbody id="reporte-ventas"><tr><td colspan="4">Selecciona un período.</td></tr></tbody>
+                <tbody id="reporte-ventas"><tr><td colspan="5">Selecciona un período.</td></tr></tbody>
                 <tfoot>
+                  <tr>
+                    <td colspan="4">Cantidad de ventas</td>
+                    <td id="reporte-cantidad" class="text-end">—</td>
+                  </tr>
+                  <tr>
+                    <td colspan="4">Total cobrado</td>
+                    <td id="reporte-cobrado" class="text-end">—</td>
+                  </tr>
+                  <tr>
+                    <td colspan="4">Total devuelto</td>
+                    <td id="reporte-devuelto" class="text-end">—</td>
+                  </tr>
                   <tr class="fw-semibold">
-                    <td colspan="3">Neto cobrado del período</td>
+                    <td colspan="4">Neto cobrado del período</td>
                     <td id="reporte-total" class="text-end">—</td>
                   </tr>
                 </tfoot>
@@ -452,18 +529,18 @@
         <div class="tab-pane fade" id="pane-caja" data-roles="cajero"
           role="tabpanel" aria-labelledby="tab-caja" tabindex="0">
           <div class="border rounded-3 p-3 p-md-4 mb-4">
-            <h2 class="h6 text-body-secondary mb-3">Pedidos pendientes de pago</h2>
+            <h2 class="h6 text-body-secondary mb-3">Pedidos de la caja Web</h2>
             <button id="actualizar-pagos" type="button" class="btn btn-outline-secondary mb-3">Actualizar</button>
             <div class="table-responsive">
-              <table class="table table-sm align-middle mb-0">
+              <table class="table table-sm align-middle mb-0 tabla-tarjetas">
                 <thead>
                   <tr>
                     <th>N°</th>
                     <th>Estado</th>
                     <th>Fecha</th>
                     <th class="text-end">Total</th>
-                    <th>Último resultado</th>
-                    <th></th>
+                    <th>Pago</th>
+                    <th class="text-end">Acciones</th>
                   </tr>
                 </thead>
                 <tbody id="caja-pendientes"><tr><td colspan="6">Cargando…</td></tr></tbody>
@@ -516,7 +593,8 @@
               <h3 class="h5">FitExpress · Orden #<span id="oi-numero">—</span></h3>
               <p class="mb-1">Pagado: <span id="oi-pagado">—</span></p>
               <p class="mb-1">Cliente: <span id="oi-cliente">—</span></p>
-              <p class="mb-3">Dirección: <span id="oi-direccion">—</span></p>
+              <p class="mb-1">Dirección: <span id="oi-direccion">—</span></p>
+              <p class="mb-3">Estado: <span id="oi-estado">—</span></p>
               <table class="table table-sm mb-0">
                 <thead>
                   <tr>
@@ -530,7 +608,7 @@
 
             <div class="d-flex flex-wrap gap-2 mt-3">
               <button id="btn-imprimir" type="button" disabled class="btn btn-success">Imprimir</button>
-              <button id="btn-preparando" type="button" disabled class="btn btn-outline-success">Preparando</button>
+              <button id="btn-preparando" type="button" disabled class="btn btn-outline-success">Marcar preparando</button>
             </div>
           </div>
         </div>
