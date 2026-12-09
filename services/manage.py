@@ -112,7 +112,7 @@ def main():
             messages = [
                 dict(r)
                 for r in db.execute(
-                    "SELECT id,destinatario,asunto,cuerpo,estado,creado_en FROM mensajes_simulados ORDER BY creado_en DESC LIMIT 20"
+                    "SELECT id,destinatario,destino_real,asunto,cuerpo,estado,proveedor_id,creado_en,enviado_en FROM correos ORDER BY creado_en DESC LIMIT 20"
                 )
             ]
         print(json.dumps(messages, ensure_ascii=False))

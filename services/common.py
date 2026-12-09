@@ -138,10 +138,27 @@ CREATE TABLE IF NOT EXISTS operaciones(
  solicitud_hash TEXT NOT NULL, datos TEXT NOT NULL DEFAULT '{}', resultado TEXT,
  status INTEGER, creado_en TEXT NOT NULL, actualizado_en TEXT NOT NULL,
  UNIQUE(actor,tipo,clave));
-CREATE TABLE IF NOT EXISTS mensajes_simulados(
- id TEXT PRIMARY KEY, destinatario TEXT NOT NULL, asunto TEXT NOT NULL,
- cuerpo TEXT NOT NULL, estado TEXT NOT NULL CHECK(estado='simulado'), creado_en TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS correos(
+ id TEXT PRIMARY KEY, destinatario TEXT NOT NULL, destino_real TEXT, asunto TEXT NOT NULL,
+ cuerpo TEXT NOT NULL, estado TEXT NOT NULL CHECK(estado IN('simulado','pendiente','enviado','fallido')),
+ proveedor_id TEXT, intentos INTEGER NOT NULL DEFAULT 0, error TEXT,
+ creado_en TEXT NOT NULL, enviado_en TEXT);
 """
+
+RESEND_URL = "https://api.resend.com/emails"
+DESTINO_PRUEBA = "delivered@resend.dev"
+DOMINIOS_PRUEBA = {"fitexpress.test", "example.com", "example.org", "example.net"}
+
+
+def destino_real(email):
+    dominio = email.rsplit("@", 1)[-1].lower()
+    if dominio in DOMINIOS_PRUEBA or dominio.endswith(".test"):
+        return DESTINO_PRUEBA
+    return email
+
+
+def remitente():
+    return os.getenv("RESEND_FROM", "Fit Express <onboarding@resend.dev>")
 
 
 def identity_headers(user):
@@ -441,10 +458,77 @@ class Context:
             yield Operation(self, row)
 
     def message(self, db, id, email, subject, body):
+        real = bool((self.keys or {}).get("resend_api_key"))
         db.execute(
-            "INSERT OR IGNORE INTO mensajes_simulados VALUES(?,?,?,?,?,?)",
-            (id, email, subject, body, "simulado", now()),
+            "INSERT OR IGNORE INTO correos(id,destinatario,destino_real,asunto,cuerpo,estado,creado_en) VALUES(?,?,?,?,?,?,?)",
+            (
+                id,
+                email,
+                destino_real(email) if real else None,
+                subject,
+                body,
+                "pendiente" if real else "simulado",
+                now(),
+            ),
         )
+        return "pendiente" if real else "simulado"
+
+    async def enviar_correos(self, limite=10):
+        clave = (self.keys or {}).get("resend_api_key")
+        if not clave:
+            return []
+        with self.read() as db:
+            pendientes = [
+                dict(r)
+                for r in db.execute(
+                    "SELECT * FROM correos WHERE estado='pendiente' ORDER BY creado_en LIMIT ?",
+                    (limite,),
+                )
+            ]
+        enviados = []
+        for correo in pendientes:
+            formato = "html" if correo["cuerpo"].startswith("<!doctype") else "text"
+            started = time.monotonic()
+            try:
+                r = await self.http.post(
+                    RESEND_URL,
+                    json={
+                        "from": remitente(),
+                        "to": [correo["destino_real"]],
+                        "subject": correo["asunto"],
+                        formato: correo["cuerpo"],
+                    },
+                    headers={
+                        "Authorization": f"Bearer {clave}",
+                        "Idempotency-Key": correo["id"][:256],
+                    },
+                    timeout=10,
+                )
+                estado = r.status_code
+                proveedor_id = r.json().get("id") if r.status_code == 200 else None
+            except (httpx.HTTPError, ValueError):
+                estado, proveedor_id = "sin respuesta", None
+            ms = (time.monotonic() - started) * 1000
+            linea(
+                "->",
+                "resend",
+                "POST",
+                "/emails",
+                f" {estado}  {ms:5.0f} ms - correo {correo['id']}",
+            )
+            with self.transaction() as db:
+                if proveedor_id:
+                    db.execute(
+                        "UPDATE correos SET estado='enviado',proveedor_id=?,intentos=intentos+1,error=NULL,enviado_en=? WHERE id=?",
+                        (proveedor_id, now(), correo["id"]),
+                    )
+                    enviados.append(correo["id"])
+                else:
+                    db.execute(
+                        "UPDATE correos SET intentos=intentos+1,error=?,estado=CASE WHEN intentos+1>=5 THEN 'fallido' ELSE 'pendiente' END WHERE id=?",
+                        (f"HTTP {estado}", correo["id"]),
+                    )
+        return enviados
 
 
 class Operation:

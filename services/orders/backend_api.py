@@ -196,12 +196,17 @@ def emit_receipt(ctx, db, sale_id):
     document += f"</ul><p>Envío: ${order['costo_envio']}</p><strong>Total CLP ${order['total']}</strong><p>Correo simulado · demostración académica</p></html>"
     message_id = f"comprobante:{sale_id}"
     id = db.execute(
-        "INSERT INTO comprobantes(venta_id,numero,contenido,emitido_en,estado_envio,mensaje_id,destinatario,intentos_envio) VALUES(?,?,?,?,'simulado',?,?,1)",
+        "INSERT INTO comprobantes(venta_id,numero,contenido,emitido_en,estado_envio,mensaje_id,destinatario,intentos_envio) VALUES(?,?,?,?,'pendiente',?,?,1)",
         (sale_id, number, document, now(), message_id, client["email"]),
     ).lastrowid
-    ctx.message(
-        db, message_id, client["email"], f"Comprobante {number} (simulado)", document
+    estado = ctx.message(
+        db,
+        message_id,
+        client["email"],
+        f"Comprobante {number} de Fit Express",
+        document,
     )
+    db.execute("UPDATE comprobantes SET estado_envio=? WHERE id=?", (estado, id))
     return dict(db.execute("SELECT * FROM comprobantes WHERE id=?", (id,)).fetchone())
 
 
@@ -405,6 +410,11 @@ async def worker(ctx):
                     await expire(ctx, id)
                 except HTTPException:
                     pass
+            if await ctx.enviar_correos():
+                with ctx.transaction() as db:
+                    db.execute(
+                        "UPDATE comprobantes SET estado_envio='enviado' WHERE estado_envio='pendiente' AND mensaje_id IN (SELECT id FROM correos WHERE estado='enviado')"
+                    )
         except Exception as exc:  # noqa: BLE001 -- frontera del worker; continuar sin registrar datos privados
             # No escribir cuerpos, direcciones, tokens o errores del proveedor en logs.
             logging.getLogger("fitexpress").warning(
@@ -809,10 +819,19 @@ def create_app(ctx=None):
                 return op.response()
             with ctx.transaction() as db:
                 receipt = emit_receipt(ctx, db, id)
+                estado = receipt["estado_envio"]
                 if send:
+                    mensaje = f"comprobante:{id}:envio:{receipt['intentos_envio'] + 1}"
+                    estado = ctx.message(
+                        db,
+                        mensaje,
+                        receipt["destinatario"],
+                        f"Comprobante {receipt['numero']} de Fit Express",
+                        receipt["contenido"],
+                    )
                     db.execute(
-                        "UPDATE comprobantes SET estado_envio='simulado',intentos_envio=intentos_envio+1,ultimo_error=NULL WHERE id=?",
-                        (receipt["id"],),
+                        "UPDATE comprobantes SET estado_envio=?,mensaje_id=?,intentos_envio=intentos_envio+1,ultimo_error=NULL WHERE id=?",
+                        (estado, mensaje, receipt["id"]),
                     )
                 op.save(
                     db,
@@ -820,7 +839,7 @@ def create_app(ctx=None):
                         "id": receipt["id"],
                         "venta_id": id,
                         "numero": receipt["numero"],
-                        "estado_envio": "simulado",
+                        "estado_envio": estado,
                     },
                 )
             return op.response()
