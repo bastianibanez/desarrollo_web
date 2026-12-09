@@ -58,9 +58,9 @@ async def test_register_verify_and_login(stack):
     assert "codigo" not in r.text
     with stack.ctx["clients"].read() as db:
         message = db.execute(
-            "SELECT cuerpo FROM mensajes_simulados WHERE destinatario='ana@example.com'"
+            "SELECT cuerpo FROM correos WHERE destinatario='ana@example.com'"
         ).fetchone()[0]
-        code = message.split("codigo=")[1]
+        code = message.rsplit("codigo=", 1)[1]
         assert db.execute(
             "SELECT codigo_hash FROM clientes WHERE id=?", (cid,)
         ).fetchone()[0] == digest(code)
@@ -144,6 +144,8 @@ async def test_last_unit_concurrent_checkouts(stack):
     assert sorted(r.status_code for r in responses) == [201, 409], [
         r.text for r in responses
     ]
+    rejected = next(r for r in responses if r.status_code == 409)
+    assert rejected.json()["codigo"] == "INSUFFICIENT_STOCK"
     with stack.ctx["inventory"].read() as db:
         assert db.execute("SELECT COUNT(*) FROM reservas").fetchone()[0] == 1
     assert stack.stock() == 1

@@ -1,6 +1,11 @@
+import asyncio
+import logging
+import os
 import secrets
+import sqlite3
 
-from fastapi import Request
+import httpx
+from fastapi import HTTPException, Request
 from pydantic import Field
 
 from services.common import (
@@ -91,18 +96,36 @@ def verification(ctx, db, client_id, email):
         "UPDATE clientes SET codigo_hash=?,codigo_expira_at=?,intentos_codigo=0,email_verificado_at=NULL WHERE id=?",
         (digest(code), later(900), client_id),
     )
+    enlace = f"{os.getenv('FRONTEND_URL', 'http://localhost:5173')}/confirmar.html?cliente={client_id}&codigo={code}"
     ctx.message(
         db,
         secrets.token_hex(16),
         email,
-        "Verificación Fit Express (simulada)",
-        f"cliente_id={client_id};codigo={code}",
+        "Confirma tu correo en Fit Express",
+        f"Hola. Para activar tu cuenta de Fit Express abre este enlace y elige tu contraseña:\n{enlace}\n\nEl código vence en 15 minutos.\n\ncliente_id={client_id};codigo={code}",
     )
+
+
+async def worker(ctx):
+    while True:
+        try:
+            await ctx.enviar_correos()
+        except (
+            HTTPException,
+            httpx.HTTPError,
+            OSError,
+            ValueError,
+            sqlite3.Error,
+        ) as exc:
+            logging.getLogger("fitexpress").warning(
+                "clients.correos: %s", type(exc).__name__
+            )
+        await asyncio.sleep(1)
 
 
 def create_app(ctx=None):
     ctx = ctx or Context("clients")
-    app = application(ctx)
+    app = application(ctx, worker=worker)
 
     async def commune(request, id):
         communes = await ctx.call("orders", "GET", "/comunas", request)

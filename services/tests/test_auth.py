@@ -9,6 +9,7 @@ from services.auth.auth_service import create_app as auth_app
 from services.auth.auth_service import session_ttl
 from services.bootstrap import verify
 from services.common import Context
+from services.gateway import gateway as gateway_module
 from services.manage import expire_sessions
 
 pytestmark = pytest.mark.asyncio
@@ -31,6 +32,20 @@ async def test_login_limit_is_per_user(stack):
     other = await login(stack)
     assert other.status_code == 200, other.text
     assert other.json()["expires_in"] == 28800
+
+
+async def test_login_failures_are_counted_in_a_sliding_minute():
+    reloj = [0.0]
+    rate = gateway_module.RateLimiter(reloj=lambda: reloj[0])
+    clave = ("login", "127.0.0.1", "b@example.com")
+    for instante in (55.0, 56.0, 57.0, 58.0, 59.0):
+        reloj[0] = instante
+        assert rate.allows(clave, 5, add=False)
+        rate.failure(clave)
+    reloj[0] = 61.0
+    assert not rate.allows(clave, 5, add=False)
+    reloj[0] = 115.5
+    assert rate.allows(clave, 5, add=False)
 
 
 async def test_session_ttl_comes_from_environment(monkeypatch):

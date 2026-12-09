@@ -60,6 +60,12 @@ def provision():
         identities["payments"]["provider_hmac"] = identities["simulator"][
             "provider_hmac"
         ] = provider_key
+        clave_correo = os.getenv("RESEND_API_KEY", "").strip()
+        for name in ("clients", "orders"):
+            if clave_correo:
+                identities[name]["resend_api_key"] = clave_correo
+            else:
+                identities[name].pop("resend_api_key", None)
         for name, values in identities.items():
             response = client.post(
                 f"/v1/secret/data/services/{name}", json={"data": values}

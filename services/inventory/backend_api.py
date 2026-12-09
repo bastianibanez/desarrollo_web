@@ -369,8 +369,10 @@ def create_app(ctx=None):
                         p = (prods if item.producto_id else combos).get(
                             item.producto_id or item.combo_id
                         )
-                        if not p or not p["disponible"]:
-                            fail(409, "Ítem no disponible")
+                        if not p or not p.get("activo", True):
+                            fail(409, "Ítem no disponible", "ITEM_UNAVAILABLE")
+                        if not p["disponible"]:
+                            fail(409, "Stock insuficiente", "INSUFFICIENT_STOCK")
                         if item.producto_id:
                             demand[item.producto_id] += item.cantidad
                         else:

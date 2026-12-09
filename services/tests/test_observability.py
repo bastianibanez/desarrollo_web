@@ -54,16 +54,18 @@ async def test_invalid_content_length_is_client_error(stack, length):
 
 @pytest.mark.asyncio
 async def test_login_and_profile_leave_one_line_per_hop(stack, caplog):
+    R_LOGIN = "0b7f3c2e-6a1d-4d8e-9f00-1a2b3c4d5e01"
+    R_PERFIL = "0b7f3c2e-6a1d-4d8e-9f00-1a2b3c4d5e02"
     with caplog.at_level(logging.INFO, logger="fitexpress"):
         login = await stack.http.post(
             "/api/login",
-            headers={"X-Request-ID": "R-login"},
+            headers={"X-Request-ID": R_LOGIN},
             json={"username": "cliente@example.com", "password": "Clave-de-prueba-123"},
         )
         token = login.json()["access_token"]
         perfil = await stack.http.post(
             "/api/graphql",
-            headers={"X-Request-ID": "R-perfil", "Authorization": "Bearer " + token},
+            headers={"X-Request-ID": R_PERFIL, "Authorization": "Bearer " + token},
             json={"query": "{ perfil { rol } }"},
         )
     assert perfil.json()["data"]["perfil"]["rol"] == "cliente"
@@ -113,7 +115,14 @@ async def test_login_and_profile_leave_one_line_per_hop(stack, caplog):
     ):
         posiciones = [linea(caplog, *fragmentos) for fragmentos in secuencia]
         assert posiciones == sorted(posiciones)
-    assert "R-login" not in caplog.text and "R-perfil" not in caplog.text
+    for origen, ruta, correlacion in (
+        ("-> auth", "POST  /interno/auth/credenciales", f"id {R_LOGIN}"),
+        ("-> gateway", "POST  /login", f"id {R_LOGIN}"),
+        ("-> navegador", "POST  /api/login", f"id {R_LOGIN}"),
+        ("-> gateway", "POST  /introspect", f"id {R_PERFIL}"),
+        ("-> navegador", "POST  /api/graphql", f"id {R_PERFIL}"),
+    ):
+        linea(caplog, origen, ruta, " 200 ", correlacion)
     for sensitive in ("Clave-de-prueba-123", token, "cliente@example.com"):
         assert sensitive not in caplog.text
 

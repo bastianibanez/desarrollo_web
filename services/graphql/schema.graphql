@@ -5,7 +5,7 @@ enum EstadoPago { pendiente aprobado rechazado }
 enum EstadoReembolso { pendiente completado fallido }
 enum TipoItem { producto combo }
 enum Rol { cliente administrador cajero despacho dueno }
-enum EstadoEnvioComprobante { pendiente simulado fallido }
+enum EstadoEnvioComprobante { pendiente simulado enviado fallido }
 
 input FiltrosProductos {
   productoId: ID

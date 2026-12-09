@@ -26,7 +26,7 @@ CREATE TABLE IF NOT EXISTS ventas(
  total INTEGER NOT NULL CHECK(total>=0),created_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS comprobantes(
  id INTEGER PRIMARY KEY,venta_id INTEGER NOT NULL UNIQUE REFERENCES ventas(id),numero TEXT NOT NULL UNIQUE,
- contenido TEXT NOT NULL,emitido_en TEXT NOT NULL,estado_envio TEXT NOT NULL CHECK(estado_envio IN('pendiente','simulado','fallido')),
+ contenido TEXT NOT NULL,emitido_en TEXT NOT NULL,estado_envio TEXT NOT NULL CHECK(estado_envio IN('pendiente','simulado','enviado','fallido')),
  mensaje_id TEXT NOT NULL UNIQUE,destinatario TEXT NOT NULL,intentos_envio INTEGER NOT NULL DEFAULT 0,ultimo_error TEXT);
 CREATE INDEX IF NOT EXISTS orden_cliente ON ordenes(cliente_id,created_at,id);
 CREATE INDEX IF NOT EXISTS orden_cola ON ordenes(estado,pagado_en,id);

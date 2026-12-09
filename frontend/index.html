@@ -63,6 +63,10 @@
       font-size: clamp(0.85rem, 1.55vw, 1.25rem);
     }
 
+    .hero-prices[hidden] {
+      display: none;
+    }
+
     .hero-prices {
       display: inline-flex;
       flex-direction: column;
@@ -194,9 +198,9 @@
       <div class="hero-content">
         <h1 id="hero-title" class="hero-title">Combo<br><span>Power</span></h1>
         <p class="hero-subtitle">Bowl + batido + barra</p>
-        <div class="hero-prices">
-          <span class="hero-regular">Normal <strong>$11.990</strong></span>
-          <span class="hero-offer"><strong>$9.990</strong><small>clientes registrados</small></span>
+        <div id="hero-precios" class="hero-prices" hidden>
+          <span class="hero-regular">Normal <strong id="hero-precio"></strong></span>
+          <span class="hero-offer"><strong id="hero-oferta"></strong><small id="hero-oferta-texto"></small></span>
         </div>
       </div>
     </section>
