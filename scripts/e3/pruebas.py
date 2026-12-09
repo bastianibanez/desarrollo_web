@@ -2,6 +2,7 @@ import time
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
+from comun import GATEWAY, consultar_base
 from evidencia import Bloqueada
 
 NAVEGADOR = ("escritorio", "movil")
@@ -279,7 +280,7 @@ def p06(ev):
         str(ev.cuentas["cliente-a"]["id"]),
     )
     activas = sesiones_activas(ev, "cliente-a", "sesiones activas de A tras expirar")
-    ev.page.reload()
+    ev.recargar()
     ev.page.wait_for_url("**/acceso.html?motivo=expirada*")
     texto = alerta(ev, "#acceso-alert", "expiró")
     ev.captura("sesion-expirada")
@@ -297,24 +298,24 @@ def p07(ev):
     ev.ingresar("cliente-a")
     try:
         ev.comando("stop", "auth")
-        ev.page.reload()
+        ev.recargar()
         caida = alerta(ev, "#cuenta-alert", "Código de seguimiento")
         ev.captura("auth-detenido")
     finally:
         ev.comando("start", "auth")
         ev.saludables()
-    ev.page.reload()
+    ev.recargar()
     ev.page.locator("#dato-nombre").filter(has_text="Ana").wait_for()
     ev.captura("auth-recuperado")
     try:
         ev.comando("pause", "auth")
-        ev.page.reload()
+        ev.recargar()
         lenta = alerta(ev, "#cuenta-alert", "Código de seguimiento", timeout=30000)
         ev.captura("auth-congelado")
     finally:
         ev.comando("unpause", "auth")
         ev.saludables()
-    ev.page.reload()
+    ev.recargar()
     ev.page.locator("#dato-nombre").filter(has_text="Ana").wait_for()
     ev.captura("auth-reanudado")
     red = ev.preparar_red()
@@ -494,7 +495,7 @@ def p12(ev):
     finally:
         ev.comando("start", "inventory")
         ev.saludables()
-    ev.page.reload()
+    ev.recargar()
     ev.page.locator(".card").first.wait_for()
     ev.captura("inventory-recuperado")
     ev.preparar_red()
@@ -526,7 +527,7 @@ def p13(ev):
     ev.ir(f"cuenta.html?pedido={pedido_id}")
     ev.page.locator("#detalle-contenido dl").wait_for()
     detalle = ev.texto("#detalle-contenido")
-    ev.page.reload()
+    ev.recargar()
     ev.page.locator("#detalle-contenido dl").wait_for()
     ev.abrir(ev.page.viewport_size, ev.viewport == "movil")
     ev.ingresar("cliente-a")
@@ -892,7 +893,7 @@ def p21(ev):
     ev.ingresar("cliente-a")
     try:
         ev.comando("stop", "payments")
-        ev.page.reload()
+        ev.recargar()
         aviso = alerta(ev, "#pedidos-alert", "no está disponible")
         pagos = ev.page.evaluate(
             "[...document.querySelectorAll('#mis-ordenes tr[data-pedido]')].map(r => r.cells[3].textContent)"
@@ -902,7 +903,7 @@ def p21(ev):
     finally:
         ev.comando("start", "payments")
         ev.saludables()
-    ev.page.reload()
+    ev.recargar()
     ev.page.locator("#mis-ordenes tr[data-pedido]").first.wait_for()
     ev.captura("payments-recuperado")
     recuperado = ev.page.evaluate(
@@ -1065,18 +1066,828 @@ def p25(ev):
     )
 
 
+def a_entero(texto):
+    digitos = "".join(c for c in texto if c.isdigit())
+    if not digitos:
+        return None
+    return -int(digitos) if "-" in texto else int(digitos)
+
+
+def cambiar_cuenta(ev, cuenta):
+    ev.page.evaluate("sessionStorage.clear()")
+    ev.ingresar(cuenta)
+
+
+def pedido_pagado(ev, etiqueta):
+    e1, pedido = ev.api(
+        "POST",
+        "/api/ordenes",
+        PEDIDO_API,
+        cuenta="cliente-a",
+        clave=f"{ev.run_id}-{etiqueta}",
+    )
+    e2, pago = (0, {})
+    e3 = 0
+    if e1 == 201:
+        e2, pago = ev.api(
+            "POST",
+            "/api/pagos",
+            {"orden_id": pedido["id"]},
+            cuenta="cliente-a",
+            clave=f"{ev.run_id}-{etiqueta}-pago",
+        )
+    if e2 == 201:
+        e3, _ = ev.api(
+            "POST", pago["checkout_url"] + "/resultado", {"estado": "aprobado"}
+        )
+    if (e1, e2, e3) != (201, 201, 200):
+        raise Bloqueada(f"Precondición incompleta: {(e1, e2, e3)}")
+    return pedido, pago
+
+
+def p24(ev):
+    pedido, _ = pedido_pagado(ev, "despacho")
+    pid = pedido["id"]
+    ev.ingresar("despacho")
+    fila = ev.page.locator(f"#despacho-cola tr[data-pedido='{pid}']")
+    fila.wait_for()
+    ev.captura("cola")
+    fila.get_by_role("button", name="Ver").click()
+    ev.page.locator("#oi-numero").filter(has_text=str(pid)).wait_for()
+    mensajes = []
+    for esperado in ("preparando", "enviado", "entregado"):
+        ev.page.click("#btn-preparando")
+        mensajes.append(alerta(ev, "#panel-alert", f"quedó {esperado}"))
+        ev.page.locator("#oi-estado").filter(has_text=esperado).wait_for()
+        ev.captura(esperado)
+    orden = estado_pedido(ev, pid, "pedido tras la entrega")
+    eventos = ev.persistencia(
+        "transiciones del pedido",
+        "orders",
+        "SELECT estado_anterior, estado FROM eventos_pedido WHERE orden_id=? AND tipo='transicion' ORDER BY id",
+        [pid],
+    )
+    _, g02 = ev.api(
+        "POST",
+        "/api/graphql",
+        {
+            "query": "query($id: ID!) { pedido(id: $id) { estado historial { items { estado } } } }",
+            "variables": {"id": str(pid)},
+        },
+        cuenta="cliente-a",
+    )
+    _, cola = ev.api(
+        "POST",
+        "/api/graphql",
+        {"query": "{ pedidos(limite: 50) { items { id estado total } } }"},
+        cuenta="despacho",
+    )
+    ev.preparar_red()
+    historial = [
+        e["estado"]
+        for e in (
+            (((g02.get("data") or {}).get("pedido") or {}).get("historial") or {}).get(
+                "items"
+            )
+            or []
+        )
+    ]
+    items = (((cola.get("data") or {}).get("pedidos") or {}).get("items")) or []
+    codigos = {
+        (e.get("extensions") or {}).get("code") for e in cola.get("errors") or []
+    }
+    ev.verificar(
+        "La interfaz confirma cada transición",
+        len(mensajes) == 3,
+        mensajes,
+    )
+    ev.verificar(
+        "Pedido entregado en orders", orden["estado"] == "entregado", orden["estado"]
+    )
+    ev.verificar(
+        "Tres transiciones registradas en orden",
+        [(e["estado_anterior"], e["estado"]) for e in eventos]
+        == [
+            ("pagado", "preparando"),
+            ("preparando", "enviado"),
+            ("enviado", "entregado"),
+        ],
+        eventos,
+    )
+    ev.verificar(
+        "El cliente ve cada estado en el historial (G02)",
+        {"preparando", "enviado", "entregado"} <= set(historial),
+        historial,
+    )
+    ev.verificar(
+        "La cola de despacho solo trae pedidos pagados u operativos y sin importes",
+        bool(items)
+        and all(
+            i["estado"] in {"pagado", "preparando", "enviado", "entregado"}
+            for i in items
+        )
+        and all(i["total"] is None for i in items)
+        and "FORBIDDEN" in codigos,
+        {
+            "estados": sorted({i["estado"] for i in items}),
+            "errores": sorted(c for c in codigos if c),
+        },
+    )
+
+
+def p26(ev):
+    pedido, pago = pedido_pagado(ev, "caja")
+    pid = pedido["id"]
+    consulta = (
+        "SELECT v.id AS venta_id, c.numero, c.estado_envio, c.intentos_envio, c.mensaje_id "
+        "FROM ventas v JOIN comprobantes c ON c.venta_id=v.id WHERE v.orden_id=?"
+    )
+    antes = ev.persistencia("comprobante antes", "orders", consulta, [pid])
+    ev.ingresar("cajero")
+    fila = ev.page.locator(f"#caja-pendientes tr[data-pedido='{pid}']")
+    fila.wait_for()
+    celdas = [c.strip() for c in fila.locator("td").all_text_contents()]
+    ev.captura("caja")
+    fila.get_by_role("button", name="Reenviar comprobante").click()
+    texto = alerta(ev, "#panel-alert", "reenviado")
+    ev.captura("reenviado")
+    fin = time.monotonic() + 30
+    despues = []
+    while time.monotonic() < fin:
+        despues = consultar_base("orders", consulta, [pid])
+        if despues and despues[0]["estado_envio"] != "pendiente":
+            break
+        time.sleep(1)
+    despues = ev.persistencia("comprobante después", "orders", consulta, [pid])
+    correo = ev.persistencia(
+        "correo del reenvío",
+        "orders",
+        "SELECT id, destino_real, asunto, estado, proveedor_id FROM correos WHERE id=?",
+        [despues[0]["mensaje_id"] if despues else ""],
+    )
+    ev.preparar_red()
+    ev.verificar(
+        "El cajero ve el pedido de su caja pagado y con el cobro aprobado",
+        len(celdas) >= 5
+        and celdas[1] == "pagado"
+        and celdas[4] == "aprobado"
+        and a_entero(celdas[3]) == pago["monto"],
+        celdas[:5],
+    )
+    ev.verificar(
+        "La interfaz confirma el reenvío con el número de comprobante",
+        bool(antes) and antes[0]["numero"] in texto and "correo" in texto,
+        texto,
+    )
+    ev.verificar(
+        "El reenvío sale por Resend y suma un intento",
+        bool(antes and despues and correo)
+        and despues[0]["estado_envio"] == "enviado"
+        and despues[0]["intentos_envio"] == antes[0]["intentos_envio"] + 1
+        and correo[0]["estado"] == "enviado"
+        and bool(correo[0]["proveedor_id"]),
+        {"antes": antes, "despues": despues, "correo": correo},
+    )
+
+
+def p27(ev):
+    nombre = "Agua Mineral"
+    antes = producto(ev, nombre, "producto antes")
+    precio = antes["precio"] + 150
+    temporal = f"temporal-{ev.run_id.lower()}@fitexpress.test"
+    ev.ingresar("administrador")
+    ev.page.click("#tab-productos")
+    fila = ev.page.locator("#admin-productos tr").filter(
+        has=ev.page.locator("td", has_text=nombre)
+    )
+    fila.get_by_role("button", name="Editar").click()
+    ev.page.fill("#pr-precio", str(precio))
+    ev.page.click("#producto-form [type=submit]")
+    alerta(ev, "#panel-alert", "Producto actualizado")
+    ev.captura("producto")
+    despues = producto(ev, nombre, "producto después")
+    _, catalogo = ev.api(
+        "POST",
+        "/api/graphql",
+        {
+            "query": '{ catalogo(filtros: { productos: { busqueda: "Agua Mineral" } }) { productos { items { nombre precio precioFinal } } } }'
+        },
+    )
+    ev.page.click("#tab-usuarios")
+    ev.page.fill("#au-identificador", temporal)
+    ev.page.select_option("#au-rol", "cajero")
+    ev.page.fill("#au-password", ev.password)
+    ev.page.click("#admin-usuario-form [type=submit]")
+    alerta(ev, "#panel-alert", "Usuario creado")
+    fila_u = ev.page.locator("#admin-usuarios tr").filter(has_text=temporal)
+    fila_u.wait_for()
+    _, sesion = ev.api(
+        "POST", "/api/login", {"username": temporal, "password": ev.password}
+    )
+    token = sesion.get("access_token") if isinstance(sesion, dict) else None
+    perfil = {"query": "{ perfil { rol } }"}
+    _, rol_antes = ev.api("POST", "/api/graphql", perfil, token=token)
+    fila_u.get_by_role("button", name="Editar").click()
+    ev.page.select_option("#au-rol", "despacho")
+    ev.page.click("#admin-usuario-form [type=submit]")
+    alerta(ev, "#panel-alert", "Usuario actualizado")
+    ev.page.locator("#admin-usuarios tr").filter(has_text=temporal).filter(
+        has_text="despacho"
+    ).wait_for()
+    ev.captura("usuario")
+    e_vieja, vieja = ev.api("POST", "/api/graphql", perfil, token=token)
+    _, sesion2 = ev.api(
+        "POST", "/api/login", {"username": temporal, "password": ev.password}
+    )
+    _, rol_nuevo = ev.api(
+        "POST", "/api/graphql", perfil, token=(sesion2 or {}).get("access_token")
+    )
+    fila_db = ev.persistencia(
+        "funcionario temporal",
+        "clients",
+        "SELECT identificador, rol, activo FROM usuarios WHERE identificador=?",
+        [temporal],
+    )
+    ev.preparar_red()
+    items = (
+        ((catalogo.get("data") or {}).get("catalogo") or {}).get("productos") or {}
+    ).get("items") or []
+    publico = next((i for i in items if i["nombre"] == nombre), {})
+    codigos_vieja = (
+        {
+            (e.get("extensions") or {}).get("code")
+            for e in (vieja or {}).get("errors") or []
+        }
+        if isinstance(vieja, dict)
+        else set()
+    )
+    ev.verificar(
+        "El precio cambia en inventory",
+        despues["precio"] == precio,
+        f"{antes['precio']} → {despues['precio']}",
+    )
+    ev.verificar(
+        "El catálogo público muestra el precio nuevo",
+        publico.get("precio") == precio and publico.get("precioFinal") == precio,
+        publico,
+    )
+    ev.verificar(
+        "El funcionario creado ingresa como cajero",
+        ((rol_antes.get("data") or {}).get("perfil") or {}).get("rol") == "cajero",
+        rol_antes,
+    )
+    ev.verificar(
+        "Cambiar el rol invalida la sesión anterior",
+        e_vieja == 401 or "UNAUTHENTICATED" in codigos_vieja,
+        {"estado": e_vieja, "codigos": sorted(c for c in codigos_vieja if c)},
+    )
+    ev.verificar(
+        "Una sesión nueva tiene el rol nuevo",
+        ((rol_nuevo.get("data") or {}).get("perfil") or {}).get("rol") == "despacho"
+        and bool(fila_db)
+        and fila_db[0]["rol"] == "despacho",
+        {"perfil": rol_nuevo, "clients": fila_db},
+    )
+
+
+def totales_reporte(ev):
+    return {
+        campo: ev.texto(f"#reporte-{campo}")
+        for campo in ("cantidad", "cobrado", "devuelto", "total")
+    }
+
+
+def p28(ev):
+    ev.ingresar("dueno")
+    ev.page.click("#tab-reporte")
+    ev.page.wait_for_function(
+        "document.getElementById('reporte-cantidad').textContent.trim() !== '—'"
+    )
+    pantalla = totales_reporte(ev)
+    ev.captura("reporte")
+    desde = ev.page.input_value("#rep-desde")
+    hasta = ev.page.input_value("#rep-hasta")
+    _, api = ev.api(
+        "POST",
+        "/api/graphql",
+        {
+            "query": "query($d: String!, $h: String!) { reporteVentas(desde: $d, hasta: $h) { cantidadVentas totalCobrado totalDevuelto netoCobrado } }",
+            "variables": {"d": desde, "h": hasta},
+        },
+        cuenta="administrador",
+    )
+    ventas = uno(
+        ev.persistencia(
+            "ventas registradas", "orders", "SELECT COUNT(*) AS n FROM ventas"
+        )
+    )
+    cobrado = uno(
+        ev.persistencia(
+            "cobros aprobados",
+            "payments",
+            "SELECT COALESCE(SUM(monto), 0) AS n FROM pagos WHERE estado='aprobado'",
+        )
+    )
+    devuelto = uno(
+        ev.persistencia(
+            "devoluciones completadas",
+            "payments",
+            "SELECT COALESCE(SUM(monto_devuelto), 0) AS n FROM reembolsos WHERE estado='completado'",
+        )
+    )
+    try:
+        ev.comando("stop", "payments")
+        ev.page.click("#reporte-form [type=submit]")
+        aviso = alerta(ev, "#panel-alert", "no está disponible")
+        caido = totales_reporte(ev)
+        ev.captura("payments-detenido")
+        ev.preparar_red()
+    finally:
+        ev.comando("start", "payments")
+        ev.saludables()
+    ev.page.click("#reporte-form [type=submit]")
+    ev.page.wait_for_function(
+        "document.getElementById('reporte-cobrado').textContent.trim().startsWith('$')"
+    )
+    recuperado = totales_reporte(ev)
+    ev.captura("payments-recuperado")
+    ev.preparar_red()
+    r = (api.get("data") or {}).get("reporteVentas") or {}
+    numeros = {k: a_entero(v) for k, v in pantalla.items()}
+    ev.verificar(
+        "Cantidad de ventas igual a orders y a G06",
+        numeros["cantidad"] == ventas == r.get("cantidadVentas"),
+        {
+            "pantalla": pantalla["cantidad"],
+            "orders": ventas,
+            "g06": r.get("cantidadVentas"),
+        },
+    )
+    ev.verificar(
+        "Cobrado, devuelto y neto iguales a payments y a G06",
+        numeros["cobrado"] == cobrado == a_entero(str(r.get("totalCobrado")))
+        and numeros["devuelto"] == devuelto == a_entero(str(r.get("totalDevuelto")))
+        and numeros["total"]
+        == cobrado - devuelto
+        == a_entero(str(r.get("netoCobrado"))),
+        {
+            "pantalla": pantalla,
+            "payments": {"cobrado": cobrado, "devuelto": devuelto},
+            "g06": r,
+        },
+    )
+    ev.verificar(
+        "Con payments detenido los totales aparecen «No disponible», no cero",
+        all(caido[c] == "No disponible" for c in ("cobrado", "devuelto", "total"))
+        and a_entero(caido["cantidad"]) == ventas,
+        caido,
+    )
+    ev.verificar(
+        "Aviso con código de seguimiento", "Código de seguimiento" in aviso, aviso
+    )
+    ev.verificar(
+        "Al reanudar vuelven los totales",
+        all(
+            a_entero(recuperado[c]) is not None
+            for c in ("cobrado", "devuelto", "total")
+        ),
+        recuperado,
+    )
+
+
+def p29(ev):
+    pedido, pago = pedido_pagado(ev, "devolucion")
+    pid = pedido["id"]
+    for accion in ("preparacion", "envios", "entregas"):
+        e, _ = ev.api(
+            "POST",
+            f"/api/ordenes/{pid}/{accion}",
+            {},
+            cuenta="despacho",
+            clave=f"{ev.run_id}-{accion}",
+        )
+        if e != 200:
+            raise Bloqueada(f"Precondición incompleta: {accion} respondió {e}")
+    motivo = f"El pedido llegó en mal estado ({ev.run_id})"
+    ev.ingresar("cliente-a")
+    fila = ev.page.locator(f"#mis-ordenes tr[data-pedido='{pid}']")
+    fila.locator("input").fill(motivo)
+    fila.get_by_role("button", name="Solicitar devolución").click()
+    enviada = alerta(ev, "#cuenta-alert", f"pedido N° {pid} enviada")
+    fila_s = ev.page.locator("#mis-solicitudes tr[data-solicitud]").filter(
+        has_text=motivo
+    )
+    fila_s.wait_for()
+    sid = fila_s.get_attribute("data-solicitud")
+    ev.captura("solicitud")
+    cambiar_cuenta(ev, "administrador")
+    ev.page.click("#tab-devoluciones")
+    fila_a = ev.page.locator(f"#admin-solicitudes tr[data-solicitud='{sid}']")
+    fila_a.locator("input").fill("Se verificó el daño en la entrega")
+    fila_a.get_by_role("button", name="Aprobar").click()
+    aprobada = alerta(ev, "#panel-alert", f"Solicitud {sid} aprobada")
+    ev.page.locator(f"#admin-solicitudes tr[data-solicitud='{sid}']").filter(
+        has_text="aprobada"
+    ).wait_for()
+    ev.captura("aprobada")
+    e_repetida, _ = ev.api(
+        "POST",
+        f"/api/solicitudes-reembolso/{sid}/decisiones",
+        {"decision": "aprobar", "motivo": "Segundo intento"},
+        cuenta="administrador",
+        clave=f"{ev.run_id}-repetida",
+    )
+    cambiar_cuenta(ev, "cliente-a")
+    ev.page.locator(f"#mis-solicitudes tr[data-solicitud='{sid}']").filter(
+        has_text="completado"
+    ).wait_for()
+    ev.captura("cliente-ve-devolucion")
+    solicitud = ev.persistencia(
+        "solicitud",
+        "payments",
+        "SELECT estado, motivo, motivo_decision FROM solicitudes_reembolso WHERE id=?",
+        [int(sid)],
+    )
+    reembolsos = ev.persistencia(
+        "reembolsos del pago",
+        "payments",
+        "SELECT causa, estado, monto_devuelto, solicitud_id FROM reembolsos WHERE pago_id=?",
+        [pago["id"]],
+    )
+    ev.preparar_red()
+    ev.verificar(
+        "La interfaz confirma la solicitud y la aprobación",
+        bool(enviada) and bool(aprobada),
+        [enviada, aprobada],
+    )
+    ev.verificar(
+        "La solicitud queda aprobada con el motivo del cliente",
+        bool(solicitud)
+        and solicitud[0]["estado"] == "aprobada"
+        and solicitud[0]["motivo"] == motivo,
+        solicitud,
+    )
+    ev.verificar(
+        "Una sola devolución excepcional completada por el total",
+        len(reembolsos) == 1
+        and reembolsos[0]["causa"] == "excepcional"
+        and reembolsos[0]["estado"] == "completado"
+        and reembolsos[0]["monto_devuelto"] == pago["monto"]
+        and reembolsos[0]["solicitud_id"] == int(sid),
+        reembolsos,
+    )
+    ev.verificar("Una segunda decisión responde 409", e_repetida == 409, e_repetida)
+
+
+def rut_valido(numero):
+    cuerpo = str(numero)
+    resto = 11 - sum(int(n) * (2 + i % 6) for i, n in enumerate(reversed(cuerpo))) % 11
+    digito = "0" if resto == 11 else "K" if resto == 10 else str(resto)
+    return f"{cuerpo}-{digito}"
+
+
+def numero_run(ev):
+    return int("".join(c for c in ev.run_id if c.isdigit()) or "0")
+
+
+CORREO_SEGURO = "SELECT destinatario, destino_real, asunto, estado, proveedor_id, intentos FROM correos WHERE destinatario=? ORDER BY creado_en DESC"
+
+
+def esperar_correo(ev, destinatario, etiqueta, segundos=30):
+    fin = time.monotonic() + segundos
+    while time.monotonic() < fin:
+        filas = consultar_base("clients", CORREO_SEGURO, [destinatario])
+        if filas and filas[0]["estado"] != "pendiente":
+            break
+        time.sleep(1)
+    return ev.persistencia(etiqueta, "clients", CORREO_SEGURO, [destinatario])
+
+
+def enlace_confirmacion(destinatario):
+    filas = consultar_base(
+        "clients",
+        "SELECT cuerpo FROM correos WHERE destinatario=? ORDER BY creado_en DESC LIMIT 1",
+        [destinatario],
+    )
+    for linea in (filas[0]["cuerpo"] if filas else "").splitlines():
+        if "/confirmar.html?" in linea:
+            return linea.strip()
+    return ""
+
+
+def p30(ev):
+    n = numero_run(ev)
+    email = f"registro-{ev.run_id.lower()}@example.com"
+    ev.ir("acceso.html")
+    ev.page.click("#tab-registro")
+    ev.page.locator("#reg-comuna option[value='1']").wait_for(state="attached")
+    for campo, valor in (
+        ("#reg-nombres", "Carmen"),
+        ("#reg-apellidos", "Registro"),
+        ("#reg-rut", rut_valido(20_000_000 + n)),
+        ("#reg-fecha-nacimiento", "1995-05-10"),
+        ("#reg-telefono", "912345678"),
+        ("#reg-email", email),
+        ("#reg-direccion", "Calle Registro 10"),
+        ("#reg-provincia", "Santiago"),
+        ("#reg-region", "Metropolitana"),
+    ):
+        ev.page.fill(campo, valor)
+    ev.page.select_option("#reg-sexo", "femenino")
+    ev.page.select_option("#reg-comuna", "1")
+    ev.page.click("#registro-form [type=submit]")
+    registrado = alerta(ev, "#acceso-alert", "código de confirmación")
+    ev.captura("registro")
+    correo = esperar_correo(ev, email, "correo de verificación")
+    enlace = enlace_confirmacion(email)
+    consulta = enlace.split("?", 1)[1] if "?" in enlace else ""
+    parametros = dict(p.split("=", 1) for p in consulta.split("&") if "=" in p)
+    cliente_id = parametros.get("cliente", "")
+    codigo = parametros.get("codigo", "")
+    if not (cliente_id and codigo):
+        raise Bloqueada("El correo de verificación no trae el enlace de confirmación")
+    malo = "000000" if codigo != "000000" else "111111"
+    ev.ir(f"confirmar.html?cliente={cliente_id}&codigo={malo}")
+    ev.page.fill("#conf-password", ev.password)
+    ev.page.click("#btn-confirmar")
+    rechazo = alerta(ev, "#confirmar-alert.alert-danger", "")
+    ev.captura("codigo-incorrecto")
+    sin_verificar = ev.persistencia(
+        "cliente tras el código incorrecto",
+        "clients",
+        "SELECT id, email, email_verificado_at, intentos_codigo FROM clientes WHERE id=?",
+        [int(cliente_id)],
+    )
+    ev.ir(f"confirmar.html?cliente={cliente_id}&codigo={codigo}")
+    ev.page.fill("#conf-password", ev.password)
+    ev.page.click("#btn-confirmar")
+    ev.page.locator("#confirmar-listo").wait_for(state="visible")
+    ev.captura("confirmado")
+    ev.ir("acceso.html")
+    ev.page.fill("#login-identificador", email)
+    ev.page.fill("#login-password", ev.password)
+    ev.page.press("#login-password", "Enter")
+    ev.page.wait_for_url(lambda u: "cuenta.html" in u)
+    ev.page.locator("#dato-email").filter(has_text=email).wait_for()
+    ev.captura("cuenta-nueva")
+    verificado = ev.persistencia(
+        "cliente verificado",
+        "clients",
+        "SELECT id, email, email_verificado_at FROM clientes WHERE id=?",
+        [int(cliente_id)],
+    )
+    ev.preparar_red()
+    ev.verificar(
+        "El registro desde la interfaz confirma el envío del código",
+        email in registrado,
+        registrado,
+    )
+    ev.verificar(
+        "El correo sale por Resend al destino de prueba",
+        bool(correo)
+        and correo[0]["estado"] == "enviado"
+        and bool(correo[0]["proveedor_id"])
+        and correo[0]["destino_real"] == "delivered@resend.dev",
+        correo,
+    )
+    ev.verificar(
+        "Un código incorrecto se rechaza y la cuenta sigue sin verificar",
+        bool(rechazo)
+        and bool(sin_verificar)
+        and sin_verificar[0]["email_verificado_at"] is None,
+        {"mensaje": rechazo, "clients": sin_verificar},
+    )
+    ev.verificar(
+        "Con el enlace del correo la cuenta queda verificada e ingresa",
+        bool(verificado) and verificado[0]["email_verificado_at"] is not None,
+        verificado,
+    )
+
+
+def p32(ev):
+    n = numero_run(ev)
+    email = f"cliente-{ev.run_id.lower()}@example.com"
+    retirar = "Hummus con Zanahoria"
+    ev.page.on("dialog", lambda d: d.accept())
+    ev.ingresar("administrador")
+    for campo, valor in (
+        ("#ac-nombres", "Camila"),
+        ("#ac-apellidos", "Panel"),
+        ("#ac-rut", rut_valido(21_000_000 + n)),
+        ("#ac-fecha-nacimiento", "1990-03-15"),
+        ("#ac-telefono", "987654321"),
+        ("#ac-email", email),
+        ("#ac-direccion", "Calle Panel 20"),
+        ("#ac-provincia", "Santiago"),
+        ("#ac-region", "Metropolitana"),
+    ):
+        ev.page.fill(campo, valor)
+    ev.page.select_option("#ac-sexo", "femenino")
+    ev.page.select_option("#ac-comuna", "1")
+    ev.page.click("#admin-cliente-form [type=submit]")
+    alerta(ev, "#panel-alert", "Cliente registrado")
+    fila = ev.page.locator("#admin-clientes tr").filter(has_text=email)
+    fila.wait_for()
+    ev.captura("cliente-creado")
+    correo = esperar_correo(ev, email, "correo al cliente creado")
+    fila.get_by_role("button", name="Desactivar").click()
+    alerta(ev, "#panel-alert", "Cliente desactivado")
+    ev.page.locator("#admin-clientes tr").filter(has_text=email).filter(
+        has_text="Inactivo"
+    ).wait_for()
+    ev.captura("cliente-desactivado")
+    cliente = ev.persistencia(
+        "cliente creado y desactivado",
+        "clients",
+        "SELECT c.email, c.activo, u.activo AS usuario_activo FROM clientes c JOIN usuarios u ON u.cliente_id=c.id WHERE c.email=?",
+        [email],
+    )
+    ev.page.click("#tab-productos")
+    fila_p = ev.page.locator("#admin-productos tr").filter(
+        has=ev.page.locator("td", has_text=retirar)
+    )
+    fila_p.get_by_role("button", name="Eliminar").click()
+    alerta(ev, "#panel-alert", "Producto eliminado")
+    ev.page.locator("#admin-productos tr").filter(has_text=retirar).filter(
+        has_text="Retirado"
+    ).wait_for()
+    ev.captura("producto-retirado")
+    retirado = ev.persistencia(
+        "producto retirado",
+        "inventory",
+        "SELECT nombre, activo FROM productos WHERE nombre=?",
+        [retirar],
+    )
+    _, catalogo = ev.api(
+        "POST",
+        "/api/graphql",
+        {
+            "query": '{ catalogo(filtros: { productos: { busqueda: "Hummus" } }) { productos { items { nombre } } } }'
+        },
+    )
+    ev.preparar_red()
+    publicos = [
+        i["nombre"]
+        for i in (
+            ((catalogo.get("data") or {}).get("catalogo") or {}).get("productos") or {}
+        ).get("items")
+        or []
+    ]
+    ev.verificar(
+        "El cliente creado desde el panel queda registrado y recibe el correo de verificación",
+        bool(correo) and correo[0]["estado"] == "enviado",
+        correo,
+    )
+    ev.verificar(
+        "Desactivar el cliente desactiva también su usuario",
+        bool(cliente)
+        and cliente[0]["activo"] == 0
+        and cliente[0]["usuario_activo"] == 0,
+        cliente,
+    )
+    ev.verificar(
+        "El producto retirado queda inactivo y fuera del catálogo público",
+        bool(retirado) and retirado[0]["activo"] == 0 and retirar not in publicos,
+        {"inventory": retirado, "catalogo": publicos},
+    )
+
+
+def sin_desborde(ev):
+    return ev.page.evaluate(
+        "document.documentElement.scrollWidth <= window.innerWidth + 1"
+    )
+
+
+def dentro_de_pantalla(ev, selector):
+    return ev.page.evaluate(
+        "s => [...document.querySelectorAll(s)].filter(e => e.offsetParent !== null).every(e => { const r = e.getBoundingClientRect(); return r.left >= 0 && r.right <= window.innerWidth + 1; })",
+        selector,
+    )
+
+
+def p31(ev):
+    resultados = {}
+    ev.ir("index.html")
+    ev.page.locator(".card").first.wait_for()
+    enlaces = ev.page.evaluate(
+        "[...document.querySelectorAll('header .nav-link')].filter(a => a.offsetParent !== null).map(a => a.textContent.trim())"
+    )
+    resultados["M01"] = {
+        "enlaces": enlaces,
+        "dentro": dentro_de_pantalla(ev, "header .nav-link"),
+        "sin_desborde": sin_desborde(ev),
+    }
+    ev.captura("m01-menu")
+    ev.page.get_by_role("link", name="Acceso").click()
+    ev.page.wait_for_url(lambda u: "acceso.html" in u)
+    acceso = sin_desborde(ev)
+    ev.page.click("#tab-registro")
+    registro = sin_desborde(ev)
+    ev.captura("m02-registro")
+    ev.ingresar("cliente-a")
+    agregar(ev, PRODUCTO)
+    ev.ir("carrito.html")
+    ev.page.click("#btn-pagar")
+    ev.page.locator("#checkout-form.was-validated").wait_for(state="attached")
+    errores_visibles = ev.page.evaluate(
+        "[...document.querySelectorAll('#checkout-form .invalid-feedback')].filter(e => e.offsetParent !== null).length"
+    )
+    resultados["M02"] = {
+        "acceso_sin_desborde": acceso,
+        "registro_sin_desborde": registro,
+        "checkout_sin_desborde": sin_desborde(ev),
+        "mensajes_junto_al_campo": errores_visibles,
+    }
+    ev.captura("m02-checkout-errores")
+    ev.ir("cuenta.html?pedido=999999")
+    texto = alerta(ev, "#detalle-alert", "Código de seguimiento")
+    resultados["M03"] = {
+        "mensaje": texto,
+        "alerta_dentro": dentro_de_pantalla(
+            ev, "#detalle-alert .alert, #detalle-alert"
+        ),
+        "sin_desborde": sin_desborde(ev),
+    }
+    ev.captura("m03-error-con-codigo")
+    e1, pedido = ev.api(
+        "POST", "/api/ordenes", PEDIDO_API, cuenta="cliente-a", clave=f"{ev.run_id}-m04"
+    )
+    e2, pago = ev.api(
+        "POST",
+        "/api/pagos",
+        {"orden_id": pedido.get("id") if isinstance(pedido, dict) else 0},
+        cuenta="cliente-a",
+        clave=f"{ev.run_id}-m04-pago",
+    )
+    if (e1, e2) != (201, 201):
+        raise Bloqueada(f"Precondición incompleta: {(e1, e2)}")
+    ev.page.goto(f"{GATEWAY}{pago['checkout_url']}")
+    ev.page.get_by_role("button", name="Aprobar").wait_for()
+    simulador = sin_desborde(ev)
+    ev.captura("m04-simulador")
+    ev.page.get_by_role("button", name="Aprobar").click()
+    ev.page.locator("#estado").filter(has_text="aprobado").wait_for()
+    ev.ir("cuenta.html")
+    ev.page.locator(f"#mis-ordenes tr[data-pedido='{pedido['id']}']").filter(
+        has_text="pagado"
+    ).wait_for()
+    resultados["M04"] = {
+        "simulador_sin_desborde": simulador,
+        "vuelve_a_la_tienda": True,
+    }
+    resultados["M05"] = {
+        "mis_pedidos_sin_desborde": sin_desborde(ev),
+        "filas_dentro": dentro_de_pantalla(ev, "#mis-ordenes td"),
+    }
+    ev.captura("m05-mis-pedidos")
+    ev.ir(f"cuenta.html?pedido={pedido['id']}")
+    ev.page.locator("#detalle-contenido dl").wait_for()
+    resultados["M05"]["detalle_sin_desborde"] = sin_desborde(ev)
+    ev.captura("m05-detalle")
+    ev.preparar_red()
+    m01 = resultados["M01"]
+    ev.verificar(
+        "M01: el menú muestra Combos, Bowls, Bebestibles, Snacks y Acceso dentro de la pantalla",
+        {"Combos", "Bowls", "Bebestibles", "Snacks", "Acceso"} <= set(m01["enlaces"])
+        and m01["dentro"]
+        and m01["sin_desborde"],
+        m01,
+    )
+    m02 = resultados["M02"]
+    ev.verificar(
+        "M02: acceso, registro y checkout sin desplazamiento horizontal; errores junto al campo",
+        m02["acceso_sin_desborde"]
+        and m02["registro_sin_desborde"]
+        and m02["checkout_sin_desborde"]
+        and m02["mensajes_junto_al_campo"] > 0,
+        m02,
+    )
+    m03 = resultados["M03"]
+    ev.verificar(
+        "M03: el mensaje con código de seguimiento se lee completo",
+        "Código de seguimiento" in m03["mensaje"]
+        and m03["alerta_dentro"]
+        and m03["sin_desborde"],
+        m03,
+    )
+    ev.verificar(
+        "M04: el simulador se usa en el teléfono y se vuelve a la tienda con el pedido pagado",
+        resultados["M04"]["simulador_sin_desborde"],
+        resultados["M04"],
+    )
+    m05 = resultados["M05"]
+    ev.verificar(
+        "M05: Mis pedidos y su detalle se leen sin cortes",
+        m05["mis_pedidos_sin_desborde"]
+        and m05["filas_dentro"]
+        and m05["detalle_sin_desborde"],
+        m05,
+    )
+
+
 def p23(ev):
     raise Bloqueada("Se ejecuta al cierre de la serie")
 
-
-def no_integrada(motivo):
-    def funcion(ev):
-        raise Bloqueada(motivo)
-
-    return funcion
-
-
-SIN_PANTALLA = "Pantalla sin integrar en la versión evaluada"
 
 PRUEBAS = [
     Prueba(
@@ -1295,10 +2106,8 @@ PRUEBAS = [
         "R07, R11",
         "CA20",
         "exitoso",
-        "Despacho avanza el pedido",
-        no_integrada(SIN_PANTALLA),
-        API,
-        SIN_PANTALLA,
+        "Despacho ve el pedido pagado sin importes y lo avanza a preparando, enviado y entregado; cada estado queda en orders y en el historial del cliente",
+        p24,
     ),
     Prueba(
         "P25",
@@ -1315,10 +2124,8 @@ PRUEBAS = [
         "R04",
         "CA22",
         "exitoso",
-        "Cajero reenvía comprobante",
-        no_integrada(SIN_PANTALLA),
-        API,
-        SIN_PANTALLA,
+        "El cajero ve el pedido de su caja y reenvía el comprobante; el correo sale por Resend y suma un intento",
+        p26,
     ),
     Prueba(
         "P27",
@@ -1326,21 +2133,17 @@ PRUEBAS = [
         "R06",
         "CA23",
         "exitoso",
-        "Administrador edita producto y rol",
-        no_integrada(SIN_PANTALLA),
-        API,
-        SIN_PANTALLA,
+        "El administrador cambia un precio y el catálogo lo refleja; cambia el rol de un funcionario y su sesión deja de servir",
+        p27,
     ),
     Prueba(
         "P28",
         "F08",
         "R09",
         "CA24",
-        "exitoso",
-        "Reporte del período",
-        no_integrada(SIN_PANTALLA),
-        API,
-        SIN_PANTALLA,
+        "exitoso y fallo",
+        "El reporte muestra cantidad, cobrado, devuelto y neto iguales a orders, payments y G06; con payments detenido aparecen «No disponible»",
+        p28,
     ),
     Prueba(
         "P29",
@@ -1348,9 +2151,35 @@ PRUEBAS = [
         "R08",
         "CA25",
         "exitoso",
-        "Devolución excepcional",
-        no_integrada(SIN_PANTALLA),
-        API,
-        SIN_PANTALLA,
+        "El cliente solicita la devolución de un pedido entregado y el administrador la aprueba; una devolución excepcional completada",
+        p29,
+    ),
+    Prueba(
+        "P30",
+        "F00",
+        "R01",
+        "CA26",
+        "exitoso y rechazo",
+        "El registro envía el correo de verificación por Resend; un código incorrecto se rechaza; el enlace del correo verifica la cuenta y permite ingresar",
+        p30,
+    ),
+    Prueba(
+        "P31",
+        "Transversal",
+        "",
+        "CA27",
+        "responsivo",
+        "M01–M05 en móvil: menú, formularios sin desplazamiento horizontal y con errores junto al campo, mensajes con código legibles, simulador usable y Mis pedidos legible",
+        p31,
+        ("movil",),
+    ),
+    Prueba(
+        "P32",
+        "F07",
+        "R06",
+        "CA23",
+        "exitoso",
+        "El administrador crea un cliente (que recibe el correo de verificación), lo desactiva junto a su usuario y retira un producto del catálogo público",
+        p32,
     ),
 ]

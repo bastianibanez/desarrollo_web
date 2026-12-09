@@ -3,10 +3,11 @@ import json
 import os
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 from comun import RAIZ, commit_actual, contrasena
-from evidencia import Bloqueada, Evidencia, ahora, preparar_cdn
+from evidencia import Bloqueada, Evidencia, ahora, preparar_cdn, preparar_imagenes
 from playwright.sync_api import Error as PlaywrightError
 from playwright.sync_api import sync_playwright
 from pruebas import PRUEBAS
@@ -76,11 +77,14 @@ def control_p23(ev, salida, corridas, password):
             if archivo.suffix not in {".json", ".txt"}:
                 continue
             texto = archivo.read_text()
-            for patron in (password, "Bearer ey", "hvs."):
+            patrones = [password, "Bearer ey", "hvs."]
+            if os.getenv("RESEND_API_KEY"):
+                patrones.append(os.environ["RESEND_API_KEY"])
+            for patron in patrones:
                 if patron in texto:
                     hallazgos.append(f"{fila['run']}/{archivo.name}")
     ev.verificar(
-        "Sin contraseñas, tokens ni secretos en red.json, api.json, logs y comandos",
+        "Sin contraseñas, tokens, clave de Resend ni secretos en red.json, api.json, logs y comandos",
         not hallazgos,
         hallazgos or "sin hallazgos",
     )
@@ -123,6 +127,12 @@ def main():
     parser.add_argument("--viewports", default="escritorio,movil")
     parser.add_argument("--restaurar", action="store_true")
     parser.add_argument(
+        "--pausa",
+        type=float,
+        default=15,
+        help="Segundos entre ejecuciones de interfaz, para no superar 60 solicitudes por minuto por usuario",
+    )
+    parser.add_argument(
         "--salida", type=Path, default=RAIZ / "docs" / "evidencias" / "e3"
     )
     args = parser.parse_args()
@@ -145,11 +155,13 @@ def main():
         )
     estado = {**json.loads(estado_inicial.read_text()), "password": password}
     preparar_cdn()
+    preparar_imagenes()
     elegidas = set(args.pruebas.split(",")) if args.pruebas else None
     viewports = args.viewports.split(",")
     base = {
         "ejecutor": ejecutor(),
         "entorno": "Docker Compose local, stack completo",
+        "pausa_entre_ejecuciones_s": args.pausa,
         **commit_actual(),
     }
     corridas = []
@@ -177,6 +189,8 @@ def main():
                     estado,
                 )
                 if vp in VIEWPORTS:
+                    if corridas:
+                        time.sleep(args.pausa)
                     ev.abrir(*VIEWPORTS[vp])
                 resultado, motivo = ejecutar(ev, prueba, salida, corridas, password)
                 meta = {

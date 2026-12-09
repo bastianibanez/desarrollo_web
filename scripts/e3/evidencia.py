@@ -4,6 +4,7 @@ import shutil
 import subprocess
 import tempfile
 import time
+import urllib.error
 import urllib.request
 import uuid
 from datetime import UTC, datetime
@@ -20,7 +21,10 @@ RUTAS_RED = ("/api/", "/simulador/")
 def depurar(valor):
     if isinstance(valor, dict):
         return {
-            k: "[oculto]" if k.lower() in OCULTAS else depurar(v)
+            k: "[oculto]"
+            if k.lower() in OCULTAS
+            or (k.lower() == "codigo" and isinstance(v, str) and v.isdigit())
+            else depurar(v)
             for k, v in valor.items()
         }
     if isinstance(valor, list):
@@ -68,6 +72,40 @@ def preparar_cdn():
         if not destino.exists():
             with urllib.request.urlopen(BOOTSTRAP + ruta, timeout=60) as r:
                 destino.write_bytes(r.read())
+
+
+IMAGENES = "https://pub-1a2cdad7d229486fb35e3638126722d1.r2.dev"
+
+
+def archivos_imagen():
+    fuente = (RAIZ / "frontend" / "src" / "imagenes.js").read_text()
+    nombres = {parte for parte in fuente.split("'") if parte.endswith(".webp")}
+    return sorted(nombres | {"hero-simple.webp"})
+
+
+def preparar_imagenes():
+    carpeta = CDN / "img"
+    carpeta.mkdir(parents=True, exist_ok=True)
+    for nombre in archivos_imagen():
+        destino = carpeta / nombre
+        if destino.exists():
+            continue
+        pedido = urllib.request.Request(
+            f"{IMAGENES}/{nombre}", headers={"User-Agent": "Mozilla/5.0"}
+        )
+        try:
+            with urllib.request.urlopen(pedido, timeout=60) as r:
+                destino.write_bytes(r.read())
+        except urllib.error.HTTPError:
+            continue
+
+
+def servir_imagen(route):
+    nombre = route.request.url.removeprefix(IMAGENES + "/")
+    destino = CDN / "img" / nombre
+    if "/" not in nombre and destino.exists():
+        return route.fulfill(path=str(destino), content_type="image/webp")
+    return route.continue_()
 
 
 def servir_cdn(route):
@@ -123,6 +161,7 @@ class Evidencia:
         opciones.update(record_har_path=str(har), record_har_content="embed")
         self.contexto = self.navegador.new_context(**opciones)
         self.contexto.route("https://cdn.jsdelivr.net/**", servir_cdn)
+        self.contexto.route(IMAGENES + "/**", servir_imagen)
         self.page = self.contexto.new_page()
         self.page.set_default_timeout(15000)
         self.page.on("request", self._solicitud)
@@ -141,6 +180,10 @@ class Evidencia:
         self.page.goto(
             f"{FRONTEND}/{pagina}", wait_until="domcontentloaded", timeout=30000
         )
+        self.page.wait_for_load_state("networkidle", timeout=30000)
+
+    def recargar(self):
+        self.page.reload(wait_until="domcontentloaded", timeout=30000)
         self.page.wait_for_load_state("networkidle", timeout=30000)
 
     def ingresar(self, cuenta, password=None, esperar=True):
