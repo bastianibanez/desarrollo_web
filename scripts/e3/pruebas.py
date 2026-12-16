@@ -564,6 +564,72 @@ def p13(ev):
     )
 
 
+def p33(ev):
+    """Carrito de prueba con un solo Bowl Frutas y despacho a Providencia."""
+    ev.ingresar("cliente-a")
+    agregar(ev, PRODUCTO)
+    ev.ir("carrito.html")
+    ev.page.locator("#comuna option[value='1']").wait_for(state="attached")
+    selector = ev.page.locator("#comuna")
+    nombres = selector.locator("option:not([disabled])").all_text_contents()
+    ev.verificar(
+        "H01 · Orden de comunas según el catálogo de prueba",
+        nombres
+        == [
+            "La Florida",
+            "Las Condes",
+            "Maipú",
+            "Ñuñoa",
+            "Osorno",
+            "Providencia",
+            "Puente Alto",
+            "Santiago",
+            "Valparaíso",
+            "Viña del Mar",
+        ],
+        nombres,
+    )
+    # Mostrar la lista nativa completa sin alterar el orden de sus opciones.
+    selector.evaluate(
+        "s => {s.size=s.length;s.style.height='auto';s.scrollIntoView({block:'center'})}"
+    )
+    ev.captura("comunas")
+    selector.evaluate("s => {s.removeAttribute('size');s.style.height=''}")
+
+    def resumen():
+        return [ev.texto("#" + campo) for campo in ("subtotal", "despacho", "total")]
+
+    ev.page.locator("#total").scroll_into_view_if_needed()
+    ev.captura("sin-comuna")
+    ev.verificar(
+        "H02 · El total espera la tarifa",
+        resumen() == ["$4.790", "Elige una comuna", "Por calcular"],
+        resumen(),
+    )
+    completar_direccion(ev)
+    ev.captura("con-comuna")
+    ev.verificar(
+        "Total con despacho a Providencia",
+        resumen() == ["$4.790", "$1.990", "$6.780"],
+        resumen(),
+    )
+    ev.page.locator('[data-accion="quitar"]').click()
+    ev.captura("vacio")
+    ev.verificar(
+        "H03 · Sin cobro al vaciar el carrito",
+        resumen() == ["$0", "$0", "$0"],
+        resumen(),
+    )
+    ev.verificar(
+        "Crear pedido deshabilitado",
+        ev.page.locator("#btn-pagar").is_disabled(),
+        ev.page.locator("#btn-pagar").is_disabled(),
+    )
+    ev.preparar_red()
+    envios = ev.solicitudes("POST", "/api/ordenes")
+    ev.verificar("No se envían pedidos", not envios, len(envios))
+
+
 def p14(ev):
     a_estado, a_pedido = ev.api(
         "POST",
@@ -573,6 +639,18 @@ def p14(ev):
         clave=f"{ev.run_id}-a",
     )
     try:
+
+        def contar_filas(etapa):
+            return uno(
+                ev.persistencia(
+                    etapa,
+                    "orders",
+                    "SELECT COUNT(*) AS n FROM ordenes WHERE cliente_id=?",
+                    [ev.cuentas["cliente-b"]["cliente_id"]],
+                )
+            )
+
+        inicial = contar_filas("Todas las filas de B antes")
         antes = pedidos_de(ev, "cliente-b", "pedidos de B antes")
         ev.ingresar("cliente-b")
         ev.page.evaluate(
@@ -585,6 +663,12 @@ def p14(ev):
         texto = alerta(ev, "#checkout-alert", "stock")
         ev.captura("sin-stock")
         despues = pedidos_de(ev, "cliente-b", "pedidos de B después")
+        final = contar_filas("Todas las filas de B después")
+        ev.verificar(
+            "H04 · Sin nuevas filas, incluidas incompletas",
+            final == inicial,
+            f"{inicial} → {final}",
+        )
         reservas = ev.persistencia(
             "reservas activas del producto límite",
             "inventory",
@@ -1891,6 +1975,15 @@ def p23(ev):
 
 PRUEBAS = [
     Prueba(
+        "P33",
+        "F02",
+        "R03",
+        "EX01-03",
+        "carrito",
+        "Comunas en orden, total por calcular hasta elegir comuna, carrito vacío a cero",
+        p33,
+    ),
+    Prueba(
         "P01",
         "F00",
         "R01",
@@ -2014,7 +2107,7 @@ PRUEBAS = [
         "R03",
         "CA11",
         "límite",
-        "B recibe 409 INSUFFICIENT_STOCK con mensaje; sin pedido para B; una reserva",
+        "B recibe 409 INSUFFICIENT_STOCK con mensaje; sin pedido ni fila nueva para B; una reserva",
         p14,
     ),
     Prueba(

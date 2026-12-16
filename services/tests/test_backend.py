@@ -146,9 +146,38 @@ async def test_last_unit_concurrent_checkouts(stack):
     ]
     rejected = next(r for r in responses if r.status_code == 409)
     assert rejected.json()["codigo"] == "INSUFFICIENT_STOCK"
+    with stack.ctx["orders"].read() as db:
+        orders = db.execute("SELECT id, checkout_completo FROM ordenes").fetchall()
+        accepted = next(r for r in responses if r.status_code == 201)
+        assert [tuple(row) for row in orders] == [(accepted.json()["id"], 1)]
     with stack.ctx["inventory"].read() as db:
         assert db.execute("SELECT COUNT(*) FROM reservas").fetchone()[0] == 1
     assert stack.stock() == 1
+
+
+async def test_stock_rejection_allows_retry_without_orphan_order(stack):
+    with stack.ctx["inventory"].transaction() as db:
+        db.execute("UPDATE productos SET stock=0 WHERE id=1")
+    payload = {
+        "direccion": {"calle": "Prueba", "numero": "1", "comuna_id": 1},
+        "items": [{"producto_id": 1, "cantidad": 1}],
+    }
+    headers = stack.headers(key="reintento-stock")
+    for _ in range(2):
+        response = await stack.http.post("/api/ordenes", json=payload, headers=headers)
+        assert response.status_code == 409
+        assert response.json()["codigo"] == "INSUFFICIENT_STOCK"
+        with stack.ctx["orders"].read() as db:
+            assert db.execute("SELECT COUNT(*) FROM ordenes").fetchone()[0] == 0
+
+    with stack.ctx["inventory"].transaction() as db:
+        db.execute("UPDATE productos SET stock=1 WHERE id=1")
+    first = await stack.http.post("/api/ordenes", json=payload, headers=headers)
+    retry = await stack.http.post("/api/ordenes", json=payload, headers=headers)
+    assert first.status_code == retry.status_code == 201
+    assert first.json()["id"] == retry.json()["id"]
+    with stack.ctx["orders"].read() as db:
+        assert db.execute("SELECT COUNT(*) FROM ordenes").fetchone()[0] == 1
 
 
 async def test_combo_and_product_demand_is_atomic(stack):
