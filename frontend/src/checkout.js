@@ -52,10 +52,11 @@ function render() {
 
   const subtotal = items.reduce((s, i) => s + i.precio * i.cantidad, 0);
   const comuna = comunas.find((c) => c.id === Number($('comuna').value));
-  const envio = comuna ? comuna.costo_envio : 0;
+  const faltaComuna = items.length > 0 && !comuna;
+  const envio = items.length && comuna ? comuna.costo_envio : 0;
   $('subtotal').textContent = formatearPrecio(subtotal);
-  $('despacho').textContent = comuna ? formatearPrecio(envio) : 'Elige una comuna';
-  $('total').textContent = formatearPrecio(subtotal + envio);
+  $('despacho').textContent = faltaComuna ? 'Elige una comuna' : formatearPrecio(envio);
+  $('total').textContent = faltaComuna ? 'Por calcular' : formatearPrecio(subtotal + envio);
 
   $('btn-pagar').disabled = !items.length || Boolean(leer(COMPRA));
   $('btn-pagar').textContent = 'Crear pedido';
