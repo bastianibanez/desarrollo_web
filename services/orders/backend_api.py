@@ -496,18 +496,37 @@ def create_app(ctx=None):
             id = op.data["orden_id"]
             with ctx.read() as db:
                 shipping = get_order(db, id, False)["costo_envio"]
-            reservation = await ctx.call(
-                "inventory",
-                "POST",
-                "/interno/reservas",
-                request,
-                body={
-                    "operacion_id": op.id,
-                    "items": [i.model_dump() for i in body.items],
-                    "limite_subtotal": MAX_MONEY - shipping,
-                },
-                key=op.id,
-            )
+            try:
+                reservation = await ctx.call(
+                    "inventory",
+                    "POST",
+                    "/interno/reservas",
+                    request,
+                    body={
+                        "operacion_id": op.id,
+                        "items": [i.model_dump() for i in body.items],
+                        "limite_subtotal": MAX_MONEY - shipping,
+                    },
+                    key=op.id,
+                )
+            except HTTPException as exc:
+                # Un timeout puede ocultar una reserva exitosa. Solo compensar
+                # cuando inventario confirma el rechazo por falta de stock.
+                if (
+                    exc.status_code == 409
+                    and isinstance(exc.detail, dict)
+                    and exc.detail.get("codigo") == "INSUFFICIENT_STOCK"
+                ):
+                    with ctx.transaction() as db:
+                        deleted = db.execute(
+                            "DELETE FROM ordenes WHERE id=? AND operacion_checkout=? "
+                            "AND checkout_completo=0 AND reserva_id IS NULL",
+                            (id, op.id),
+                        )
+                        if deleted.rowcount:
+                            op.data.pop("orden_id")
+                            op.save(db)
+                raise
             subtotal = sum(x["subtotal"] for x in reservation["lineas"])
             with ctx.transaction() as db:
                 o = get_order(db, id, False)

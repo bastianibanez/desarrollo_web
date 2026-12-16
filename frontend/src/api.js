@@ -151,7 +151,11 @@ export const obtenerPerfil = async () => {
 const enviarConClave = (path, body, clave) =>
   request(path, { method: 'POST', body: JSON.stringify(body), headers: { 'Idempotency-Key': clave } });
 
-export const getComunas = () => request('/comunas');
+export async function getComunas() {
+  const comunas = await request('/comunas');
+  const orden = new Intl.Collator('es-CL');
+  return comunas.sort((a, b) => orden.compare(a.nombre, b.nombre) || a.id - b.id);
+}
 export const registro = (datos, clave) => enviarConClave('/registro', datos, clave);
 export const verificarCorreo = (datos, clave) => enviarConClave('/clientes/verificar-correo', datos, clave);
 export const crearPedido = (datos, clave) => enviarConClave('/ordenes', datos, clave);
